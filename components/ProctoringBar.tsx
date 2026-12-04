@@ -13,6 +13,8 @@ interface ProctoringBarProps {
   onToggleAudio: (enabled: boolean) => void;
   onExit: () => void;
   trackName?: string;
+  /** Replaces the question counter, e.g. "Part 1": IELTS candidates aren't told how many questions there are. */
+  stepLabel?: string;
 }
 
 const TRACK_NAMES: Record<string, string> = {
@@ -34,6 +36,7 @@ export default function ProctoringBar({
   onToggleAudio,
   onExit,
   trackName,
+  stepLabel,
 }: ProctoringBarProps) {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
@@ -63,7 +66,7 @@ export default function ProctoringBar({
               <div className="flex items-center gap-1.5">
                 <span className="text-sm font-semibold text-ink">Parrot</span>
                 <span className="text-[11px] px-1.5 py-0.5 rounded bg-moss-light/20 text-moss-deep font-semibold border border-moss-light/30">
-                  Real interview
+                  {trackName === "ielts-speaking" ? "Real test" : "Real interview"}
                 </span>
               </div>
               <span className="text-[11px] text-stone-muted font-mono hidden sm:inline">
@@ -76,6 +79,9 @@ export default function ProctoringBar({
         {/* Center: Progress & Session Clock */}
         <div className="flex items-center gap-3 sm:gap-6">
           {/* Question step indicator */}
+          {stepLabel ? (
+            <span className="text-xs font-mono font-bold text-ink/80">{stepLabel}</span>
+          ) : (
           <div className="flex items-center gap-2">
             <div className="flex items-center gap-1">
               {Array.from({ length: totalQuestions || 5 }).map((_, idx) => (
@@ -97,6 +103,7 @@ export default function ProctoringBar({
               <span className="text-stone-soft">/{totalQuestions || 5}</span>
             </span>
           </div>
+          )}
 
           {/* Session Duration Clock */}
           <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-cream border border-line text-xs font-mono text-ink">

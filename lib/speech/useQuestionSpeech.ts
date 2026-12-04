@@ -43,7 +43,7 @@ export function formatTextForSpeech(rawText: string): string {
   return cleaned;
 }
 
-export function useQuestionSpeech() {
+export function useQuestionSpeech({ preferBritish = false }: { preferBritish?: boolean } = {}) {
   const [audioEnabled, setAudioEnabledState] = useState<boolean>(true);
   const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
   const [supported, setSupported] = useState<boolean>(false);
@@ -113,7 +113,13 @@ export function useQuestionSpeech() {
           v.name.includes("Guy")
       );
 
-      selectedVoiceRef.current = naturalVoice || englishVoices[0] || voices[0] || null;
+      // IELTS examiners are usually British: take the most natural en-GB voice there is
+      const britishVoices = englishVoices.filter((v) => /^en[-_]GB/i.test(v.lang));
+      const britishVoice =
+        britishVoices.find((v) => /natural|online|google/i.test(v.name)) || britishVoices.find((v) => !/espeak/i.test(v.name));
+
+      selectedVoiceRef.current =
+        (preferBritish && britishVoice) || naturalVoice || englishVoices[0] || voices[0] || null;
     };
 
     findVoice();
@@ -124,7 +130,7 @@ export function useQuestionSpeech() {
         window.speechSynthesis.cancel();
       }
     };
-  }, []);
+  }, [preferBritish]);
 
   const clearKeepAlive = () => {
     if (keepAliveTimerRef.current) {
@@ -133,17 +139,34 @@ export function useQuestionSpeech() {
     }
   };
 
-  const stop = useCallback(() => {
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
+  // Each speak() call gets a number; events from an older, cancelled sentence are ignored
+  const speakSeqRef = useRef(0);
+  const startTimerRef = useRef<NodeJS.Timeout | null>(null);
+  // True when the browser didn't say the last sentence, so the page can show the words instead
+  const [speechFailed, setSpeechFailed] = useState(false);
+
+  // Uses only refs, so it never changes
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const clearTimers = useCallback(() => {
+    clearKeepAlive();
     if (fallbackTimerRef.current) {
       clearTimeout(fallbackTimerRef.current);
       fallbackTimerRef.current = null;
     }
-    clearKeepAlive();
-    setIsSpeaking(false);
+    if (startTimerRef.current) {
+      clearTimeout(startTimerRef.current);
+      startTimerRef.current = null;
+    }
   }, []);
+
+  const stop = useCallback(() => {
+    speakSeqRef.current += 1;
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    clearTimers();
+    setIsSpeaking(false);
+  }, [clearTimers]);
 
   const speak = useCallback(
     (rawText: string, force: boolean = false, onEnd?: () => void) => {
@@ -162,95 +185,121 @@ export function useQuestionSpeech() {
         return;
       }
 
-      // Cancel any ongoing speech
-      window.speechSynthesis.cancel();
-      clearKeepAlive();
+      const seq = ++speakSeqRef.current;
+      const isCurrent = () => seq === speakSeqRef.current;
+      const synth = window.speechSynthesis;
 
-      // Ensure speech synthesis is not in paused state
-      if (window.speechSynthesis.paused) {
-        window.speechSynthesis.resume();
-      }
+      // Cancel any ongoing speech
+      synth.cancel();
+      clearTimers();
 
       // Mark as speaking synchronously to block mic before async browser TTS kicks off
       setIsSpeaking(true);
       setSpokenWordIndex(-1);
+      setSpeechFailed(false);
 
-      const utterance = new SpeechSynthesisUtterance(cleanText);
-      currentUtteranceRef.current = utterance;
-
-      if (selectedVoiceRef.current) {
-        utterance.voice = selectedVoiceRef.current;
-      }
-
-      utterance.rate = 0.98; // Natural, conversational speed
-      utterance.pitch = 1.0;
-      utterance.volume = 1.0;
       let hasFinished = false;
-
       const finishSpeech = () => {
-        if (hasFinished) return;
+        if (hasFinished || !isCurrent()) return;
         hasFinished = true;
-        if (fallbackTimerRef.current) {
-          clearTimeout(fallbackTimerRef.current);
-          fallbackTimerRef.current = null;
-        }
+        clearTimers();
         setIsSpeaking(false);
-        clearKeepAlive();
         onEnd?.();
       };
 
-      utterance.onstart = () => {
-        setIsSpeaking(true);
-        clearKeepAlive();
-        keepAliveTimerRef.current = setInterval(() => {
-          if (window.speechSynthesis.speaking) {
-            window.speechSynthesis.pause();
-            window.speechSynthesis.resume();
-          } else {
-            clearKeepAlive();
-          }
-        }, 8000);
+      const voice = selectedVoiceRef.current;
+      // Chrome's online Google voices stop after about 15 seconds unless nudged; other voices
+      // can go silent when paused and resumed, so only those get the nudge
+      const needsKeepAlive = !!voice && !voice.localService && /google/i.test(voice.name);
 
-        // Emergency fallback watchdog timer: only triggers if browser SpeechSynthesis locks up
-        if (fallbackTimerRef.current) clearTimeout(fallbackTimerRef.current);
-        fallbackTimerRef.current = setTimeout(() => {
-          if (typeof window !== "undefined" && "speechSynthesis" in window && window.speechSynthesis.speaking) {
-            // Active speech in progress — do NOT cut off speech
-            return;
-          }
-          console.log("[Speech] Failsafe timeout reached");
-          finishSpeech();
-        }, 90000);
-      };
-
-      utterance.onboundary = (e) => {
-        if (e.name && e.name !== "word") return;
-        const before = cleanText.slice(0, e.charIndex).trim();
-        setSpokenWordIndex(before ? before.split(/\s+/).length : 0);
-      };
-
-      utterance.onend = () => {
-        // Crisp 100ms acoustic clearance buffer after speech ends
-        setTimeout(() => {
-          finishSpeech();
-        }, 100);
-      };
-
-      utterance.onerror = (e) => {
-        if (e.error !== "canceled" && e.error !== "interrupted") {
-          console.warn("Speech synthesis notice:", e.error);
+      const retry = (tryNumber: number) => {
+        if (!isCurrent() || hasFinished) return;
+        if (startTimerRef.current) clearTimeout(startTimerRef.current);
+        if (tryNumber < 1) {
+          synth.cancel();
+          setTimeout(() => attempt(tryNumber + 1), 150);
+          return;
         }
+        console.warn("[Speech] The browser didn't speak; showing the text instead");
+        setSpeechFailed(true);
         finishSpeech();
       };
 
-      try {
-        window.speechSynthesis.speak(utterance);
-      } catch (err) {
-        console.warn("Failed to speak text:", err);
-        finishSpeech();
-      }
+      const attempt = (tryNumber: number) => {
+        if (!isCurrent()) return;
+        let started = false;
+        const utterance = new SpeechSynthesisUtterance(cleanText);
+        currentUtteranceRef.current = utterance;
+        if (selectedVoiceRef.current) utterance.voice = selectedVoiceRef.current;
+        utterance.rate = 0.98; // Natural, conversational speed
+        utterance.pitch = 1.0;
+        utterance.volume = 1.0;
+
+        utterance.onstart = () => {
+          if (!isCurrent()) return;
+          started = true;
+          if (startTimerRef.current) clearTimeout(startTimerRef.current);
+          setIsSpeaking(true);
+          if (needsKeepAlive) {
+            clearKeepAlive();
+            keepAliveTimerRef.current = setInterval(() => {
+              if (synth.speaking) {
+                synth.pause();
+                synth.resume();
+              } else {
+                clearKeepAlive();
+              }
+            }, 8000);
+          }
+          // Emergency watchdog: only ends things if the browser's speech locks up
+          if (fallbackTimerRef.current) clearTimeout(fallbackTimerRef.current);
+          fallbackTimerRef.current = setTimeout(() => {
+            if (synth.speaking) return;
+            console.log("[Speech] Failsafe timeout reached");
+            finishSpeech();
+          }, 90000);
+        };
+
+        utterance.onboundary = (e) => {
+          if (!isCurrent() || (e.name && e.name !== "word")) return;
+          const before = cleanText.slice(0, e.charIndex).trim();
+          setSpokenWordIndex(before ? before.split(/\s+/).length : 0);
+        };
+
+        utterance.onend = () => {
+          if (!isCurrent()) return;
+          // Ended without ever starting: the browser dropped it
+          if (!started) return retry(tryNumber);
+          // Crisp 100ms acoustic clearance buffer after speech ends
+          setTimeout(finishSpeech, 100);
+        };
+
+        utterance.onerror = (e) => {
+          if (!isCurrent()) return;
+          if (e.error === "canceled" || e.error === "interrupted") return;
+          console.warn("Speech synthesis notice:", e.error);
+          if (!started) return retry(tryNumber);
+          finishSpeech();
+        };
+
+        if (synth.paused) synth.resume();
+        try {
+          synth.speak(utterance);
+        } catch (err) {
+          console.warn("Failed to speak text:", err);
+          return retry(tryNumber);
+        }
+
+        // Some browsers silently drop a sentence: if it hasn't started soon, try once more
+        startTimerRef.current = setTimeout(() => {
+          if (isCurrent() && !started) retry(tryNumber);
+        }, 2500);
+      };
+
+      // Speaking straight after cancel() is where Chrome drops sentences, so give it a moment
+      setTimeout(() => attempt(0), 60);
     },
-    [audioEnabled]
+    [audioEnabled, clearTimers]
   );
 
   return {
@@ -261,5 +310,6 @@ export function useQuestionSpeech() {
     speak,
     stop,
     supported,
+    speechFailed,
   };
 }

@@ -2,6 +2,7 @@
 "use client";
 
 import { useState, useRef, useCallback, useEffect, forwardRef, useImperativeHandle } from "react";
+import VoiceWave from "@/components/VoiceWave";
 
 export interface AudioRecorderHandle {
   start: () => void;
@@ -13,7 +14,9 @@ interface AudioRecorderProps {
   onRecordingComplete: (
     audioBase64: string,
     duration: number,
-    liveText?: string
+    liveText?: string,
+    /** True when the recording was stopped by maxSeconds. */
+    timedOut?: boolean
   ) => void;
   onStartRecording?: () => void;
   onStopRecording?: () => void;
@@ -21,7 +24,24 @@ interface AudioRecorderProps {
   disabled?: boolean;
   autoStart?: boolean;
   mode?: "practice" | "serious";
+  /** Stops and submits the answer after this long. */
+  maxSeconds?: number;
+  /** Hands-free mode: a pause this long after speaking ends the answer. */
+  silenceMs?: number;
+  /** Hands-free mode: give up after this long if nothing is said. */
+  noSpeechSeconds?: number;
+  /** Shows what the mic is picking up while recording. */
+  showLiveTranscript?: boolean;
+  /** Tota is talking: the waveform follows Tota's voice. */
+  partnerSpeaking?: boolean;
 }
+
+// Hard stop for any single answer, so uploads stay well under the 4.5 MB request limit
+const MAX_RECORDING_SEC = 240;
+
+// 1.5s of silence after speaking → immediate auto-submit (no visual countdown).
+// This feels like a natural conversational pause without unnecessary waiting.
+const DEFAULT_SILENCE_MS = 1500;
 
 const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(function AudioRecorder(
   {
@@ -32,6 +52,11 @@ const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(functi
     disabled = false,
     autoStart = false,
     mode = "practice",
+    maxSeconds = MAX_RECORDING_SEC,
+    silenceMs = DEFAULT_SILENCE_MS,
+    noSpeechSeconds = 90,
+    showLiveTranscript = true,
+    partnerSpeaking = false,
   },
   ref
 ) {
@@ -43,7 +68,6 @@ const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(functi
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recognitionRef = useRef<any>(null);
-  const chunksRef = useRef<Blob[]>([]);
   const startTimeRef = useRef<number>(0);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -64,12 +88,11 @@ const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(functi
   const hasSpokenRef = useRef(false);
   const liveTranscriptRef = useRef<string>("");
 
-  // Silence threshold: 1.5s of silence after speaking → immediate auto-submit (no visual countdown)
-  // This feels like a natural human conversational pause without unnecessary waiting.
-  const SILENCE_SUBMIT_MS = 1500;
-
-  // Hard stop for any single answer, so uploads stay well under the 4.5 MB request limit
-  const MAX_RECORDING_SEC = 240;
+  const timedOutRef = useRef(false);
+  // Each autoStart trigger starts one recording; otherwise a stopped recorder would be replaced
+  // by a new one before its answer had been handed over
+  const autoStartUsedRef = useRef(false);
+  const restartRef = useRef<() => void>(() => {});
 
   const cleanupAudio = () => {
     if (silenceIntervalRef.current) {
@@ -269,11 +292,12 @@ const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(functi
 
       // Speech-quality bitrate: ~1 MB for the full 4 minutes
       const mediaRecorder = new MediaRecorder(stream, { ...options, audioBitsPerSecond: 32000 });
-      chunksRef.current = [];
+      const chunks: Blob[] = [];
       mediaRecorderRef.current = mediaRecorder;
       isAbortingRef.current = false;
       isStoppingOrStoppedRef.current = false;
       hasSubmittedRef.current = false;
+      timedOutRef.current = false;
       setLiveTranscript("");
       liveTranscriptRef.current = "";
       setUserHasSpoken(false);
@@ -282,6 +306,7 @@ const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(functi
       lastVoiceTimeRef.current = now;
       cumulativeVoiceMsRef.current = 0;
       startTimeRef.current = now;
+      const startedAt = now;
       noiseFloorRef.current = 3.0;
       noiseFloorDevRef.current = 5.0;
 
@@ -405,7 +430,7 @@ const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(functi
 
       mediaRecorder.ondataavailable = (e) => {
         if (e.data.size > 0) {
-          chunksRef.current.push(e.data);
+          chunks.push(e.data);
         }
       };
 
@@ -415,18 +440,19 @@ const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(functi
           return;
         }
 
-        const duration = (Date.now() - startTimeRef.current) / 1000;
+        const duration = (Date.now() - startedAt) / 1000;
         const transcriptText = (liveTranscriptRef.current || "").trim();
 
         // Discard empty/accidental micro-recordings under 0.8s with no spoken text
         if (duration < 0.8 && transcriptText.length === 0) {
           console.warn("[AudioRecorder] Discarding empty micro-recording");
+          if (mode === "serious") restartRef.current();
           return;
         }
 
         hasSubmittedRef.current = true;
 
-        const blob = new Blob(chunksRef.current, {
+        const blob = new Blob(chunks, {
           type: mediaRecorder.mimeType || "audio/webm",
         });
 
@@ -437,7 +463,7 @@ const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(functi
             ? resultStr.split(",")[1]
             : resultStr;
 
-          onRecordingComplete(base64, Math.max(1, Math.round(duration)), transcriptText || undefined);
+          onRecordingComplete(base64, Math.max(1, Math.round(duration)), transcriptText || undefined, timedOutRef.current);
         };
         reader.readAsDataURL(blob);
 
@@ -453,7 +479,10 @@ const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(functi
       timerRef.current = setInterval(() => {
         const seconds = Math.floor((Date.now() - startTimeRef.current) / 1000);
         setElapsed(seconds);
-        if (seconds >= MAX_RECORDING_SEC) stopRecordingRef.current();
+        if (seconds >= Math.min(maxSeconds, MAX_RECORDING_SEC)) {
+          timedOutRef.current = true;
+          stopRecordingRef.current();
+        }
       }, 1000);
 
       // Robust Hands-Free Silence Detection (Only active in Serious Mode)
@@ -515,29 +544,29 @@ const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(functi
 
           // Case A: User has spoken, now watching for silence
           if (hasSpokenRef.current) {
-            const silenceMs = currentTime - lastVoiceTimeRef.current;
+            const silentFor = currentTime - lastVoiceTimeRef.current;
 
-            // 1. Primary threshold: 1.5s of silence after speaking → immediate auto-submit
-            if (silenceMs >= SILENCE_SUBMIT_MS) {
+            // 1. Primary threshold: enough silence after speaking → immediate auto-submit
+            if (silentFor >= silenceMs) {
               stopRecordingRef.current();
               return;
             }
 
             // 2. Failsafe for substantial answers: if user spoke >= 8 characters or >= 1.5s voice,
-            // don't let subtle background noise keep it waiting beyond 2.0s
+            // don't let subtle background noise keep it waiting much beyond that
             const hasSubstantialAnswer =
               liveTranscriptRef.current.trim().length >= 8 ||
               cumulativeVoiceMsRef.current >= 1500;
-            if (hasSubstantialAnswer && silenceMs >= 2000) {
+            if (hasSubstantialAnswer && silentFor >= silenceMs + 500) {
               stopRecordingRef.current();
               return;
             }
             // No separate per-answer time cap here: long answers (an IELTS cue card runs
-            // up to two minutes) end on silence, or at MAX_RECORDING_SEC via the timer
+            // up to two minutes) end on silence, or at maxSeconds via the timer
           } else {
             // Case B: Candidate is thinking before starting to speak
-            // Generous 90-second safety limit to prevent abandoned tabs
-            if (elapsedSec >= 90) {
+            // Safety limit to prevent abandoned tabs
+            if (elapsedSec >= noSpeechSeconds) {
               stopRecordingRef.current();
             }
           }
@@ -547,7 +576,7 @@ const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(functi
       console.error("Failed to start recording:", err);
       setPermissionDenied(true);
     }
-  }, [disabled, mode, onRecordingComplete, onRecordingStateChange, onStartRecording]);
+  }, [disabled, mode, maxSeconds, silenceMs, noSpeechSeconds, onRecordingComplete, onRecordingStateChange, onStartRecording]);
 
   // Imperative handle
   useImperativeHandle(ref, () => ({
@@ -561,13 +590,19 @@ const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(functi
 
   // Auto-start recording when requested in serious mode
   useEffect(() => {
-    if (autoStart && !disabled) {
-      const mr = mediaRecorderRef.current;
-      if (!mr || mr.state === "inactive") {
-        startRecording();
-      }
+    if (!autoStart) {
+      autoStartUsedRef.current = false;
+      return;
+    }
+    if (disabled || autoStartUsedRef.current) return;
+    const mr = mediaRecorderRef.current;
+    if (!mr || mr.state === "inactive") {
+      autoStartUsedRef.current = true;
+      startRecording();
     }
   }, [autoStart, disabled, startRecording]);
+
+  restartRef.current = startRecording;
 
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
@@ -576,6 +611,22 @@ const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(functi
   };
 
   const isSerious = mode === "serious";
+
+  // Microphone loudness for the waveform, 0 to 1
+  const levelData = useRef<Uint8Array<ArrayBuffer> | null>(null);
+  const micLevel = useCallback(() => {
+    const analyser = analyserRef.current;
+    if (!analyser) return 0;
+    if (!levelData.current || levelData.current.length !== analyser.fftSize) levelData.current = new Uint8Array(new ArrayBuffer(analyser.fftSize));
+    analyser.getByteTimeDomainData(levelData.current);
+    let sum = 0;
+    for (let i = 0; i < levelData.current.length; i++) {
+      const v = (levelData.current[i] - 128) / 128;
+      sum += v * v;
+    }
+    return Math.min(1, Math.sqrt(sum / levelData.current.length) * 5);
+  }, []);
+  const waveSource = isRecording ? "you" : partnerSpeaking ? "tota" : "idle";
 
   return (
     <div className="flex flex-col items-center gap-5 w-full max-w-xl mx-auto">
@@ -617,34 +668,23 @@ const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(functi
             </div>
           </div>
 
-          {/* Equalizer Waveform & Live Listening Feedback */}
-          {isRecording ? (
-            <div className="w-full p-5 rounded-2xl bg-cream/60 border border-beak/30 flex flex-col items-center gap-3 shadow-inner">
-              <div className="flex items-center gap-1.5 h-10 px-4">
-                {[12, 24, 16, 32, 20, 28, 14, 34, 22, 18, 26, 14, 30, 20, 16, 24].map((height, i) => (
-                  <div
-                    key={i}
-                    className="w-1.5 bg-gradient-to-t from-beak via-beak to-amber-300 rounded-full"
-                    style={{
-                      height: `${height}px`,
-                      animation: `waveBarDynamic 1.${(i % 6) + 2}s ease-in-out infinite alternate`,
-                    }}
-                  />
-                ))}
-              </div>
-
-              {/* Listening Status */}
-              <p className="text-xs text-ink/80 font-medium text-center">
-                {userHasSpoken
+          {/* One waveform for the whole conversation: Tota's voice, then yours */}
+          <div
+            className={`w-full rounded-2xl border p-5 flex flex-col items-center gap-3 transition-colors ${
+              isRecording ? "border-beak/30 bg-cream/60" : partnerSpeaking ? "border-tealbird/30 bg-tealbird/5" : "border-line bg-cream"
+            }`}
+          >
+            <VoiceWave source={waveSource} getLevel={micLevel} />
+            <p className="text-xs text-ink/80 font-medium text-center">
+              {isRecording
+                ? userHasSpoken
                   ? "Listening. Tota moves on when you finish speaking."
-                  : "Your mic is on. Take a moment, then start speaking."}
-              </p>
-            </div>
-          ) : (
-            <div className="w-full p-4 rounded-2xl bg-cream border border-line flex items-center justify-center text-xs text-stone-muted">
-              Tota is speaking. Your mic turns on as soon as Tota finishes.
-            </div>
-          )}
+                  : "Your mic is on. Take a moment, then start speaking."
+                : partnerSpeaking
+                ? "Tota is speaking. Your mic turns on as soon as Tota finishes."
+                : "Your mic turns on in a moment."}
+            </p>
+          </div>
 
           {/* Quick submit shortcut */}
           {isRecording && (
@@ -716,26 +756,13 @@ const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(functi
             )}
           </div>
 
-          {/* Equalizer Waveform in Practice */}
-          {isRecording && (
-            <div className="flex items-center gap-2 h-10 px-8 py-2 rounded-2xl bg-cream/60 border border-stone-soft/40 backdrop-blur-xl shadow-2xl">
-              {[14, 28, 18, 36, 22, 32, 16, 38, 24, 20, 30, 16, 34, 22, 18, 26].map((height, i) => (
-                <div
-                  key={i}
-                  className="w-1.5 bg-gradient-to-t from-beak via-beak to-amber-300 rounded-full"
-                  style={{
-                    height: `${height}px`,
-                    animation: `waveBarDynamic 1.${(i % 6) + 2}s ease-in-out infinite alternate`,
-                  }}
-                />
-              ))}
-            </div>
-          )}
+          {/* One waveform for the whole conversation: Tota's voice, then yours */}
+          <VoiceWave source={waveSource} getLevel={micLevel} className="w-full" />
         </div>
       )}
 
       {/* Floating Glass Speech Recognition Terminal */}
-      {isRecording && liveTranscript && (
+      {showLiveTranscript && isRecording && liveTranscript && (
         <div className="w-full rounded-2xl bg-cream/60 border border-moss-light/40 p-4 shadow-2xl backdrop-blur-2xl animate-in fade-in slide-in-from-bottom-2 duration-300">
           <div className="flex items-center justify-between pb-2 mb-2 border-b border-line">
             <div className="flex items-center gap-2">

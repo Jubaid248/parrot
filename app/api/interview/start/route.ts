@@ -1,12 +1,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unused-vars */
 import { NextRequest, NextResponse } from "next/server";
 import { v4 as uuidv4 } from "uuid";
-import { createInterviewSession } from "@/lib/store";
+import { createInterviewSession, recentIeltsTopicIds } from "@/lib/store";
 import { requireUser } from "@/lib/auth";
 import { rateLimit } from "@/lib/rateLimit";
+import { addCredits, spendCredit } from "@/lib/billing/credits";
 import { generateInitialQuestions } from "@/lib/ai/llm";
 import { getCommunicationBuilderSessionQuestions, QuestionBankItem } from "@/lib/config/questionBank";
-import { getIeltsSpeakingSessionQuestions } from "@/lib/config/ieltsQuestionBank";
+import { getIeltsSpeakingSessionQuestions, type IeltsPart } from "@/lib/config/ieltsQuestionBank";
 import { getDebateSessionQuestions } from "@/lib/config/debateBank";
 import { getNegotiationSessionQuestions } from "@/lib/config/negotiationBank";
 
@@ -16,11 +17,25 @@ export const maxDuration = 60;
 const MAX_RESUME_CHARS = 15_000;
 const MAX_JOB_DESCRIPTION_CHARS = 10_000;
 
+const SETUP_FREE_TRACKS = ["communication-builder", "ielts-speaking", "debate-practice", "negotiation-practice"];
+
+/** Gives back the credit for a session that never got created. */
+async function refund(userId: string | null) {
+  if (!userId) return;
+  try {
+    await addCredits(userId, 1);
+  } catch (err) {
+    console.error("[/api/interview/start] Couldn't refund a credit:", err);
+  }
+}
+
 function cleanText(value: unknown, max: number): string {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
 
 export async function POST(req: NextRequest) {
+  // Set once a credit is taken, so any failure below gives it back
+  let chargedUser: string | null = null;
   try {
     const user = await requireUser();
     if (!user.ok) return user.response;
@@ -35,6 +50,23 @@ export async function POST(req: NextRequest) {
     const resumeText = cleanText(body.resumeText, MAX_RESUME_CHARS);
     const jobDescription = cleanText(body.jobDescription, MAX_JOB_DESCRIPTION_CHARS);
 
+    // Any other track runs the mock-interview path below, which needs both texts
+    if (!SETUP_FREE_TRACKS.includes(track) && (!resumeText || !jobDescription)) {
+      return NextResponse.json(
+        { error: "Both resumeText and jobDescription are required for mock interview." },
+        { status: 400 }
+      );
+    }
+
+    // Every session costs one credit, taken before any AI work starts
+    if (!(await spendCredit(userId))) {
+      return NextResponse.json(
+        { error: "You've used all your practice sessions. Get more on the pricing page.", code: "no_credits" },
+        { status: 402 }
+      );
+    }
+    chargedUser = userId;
+
     const sessionId = uuidv4();
     let questions: string[] = [];
     let questionDetails: any[] = [];
@@ -44,8 +76,9 @@ export async function POST(req: NextRequest) {
       questionDetails = getCommunicationBuilderSessionQuestions();
       questions = questionDetails.map((q) => q.promptText);
     } else if (track === "ielts-speaking") {
-      // Full examiner script: Part 1 (3 topics), Part 2 cue card + rounding-off, Part 3 (2 themes)
-      const ieltsData = getIeltsSpeakingSessionQuestions();
+      // The examiner's script for the full test, or only the part asked for
+      const part = [1, 2, 3].includes(body.part) ? (body.part as IeltsPart) : undefined;
+      const ieltsData = getIeltsSpeakingSessionQuestions(part, await recentIeltsTopicIds(userId));
       questions = ieltsData.questions;
       questionDetails = ieltsData.details;
     } else if (track === "debate-practice") {
@@ -59,17 +92,11 @@ export async function POST(req: NextRequest) {
       questions = negotiation.questions;
       questionDetails = negotiation.details;
     } else {
-      // Mock interview track requires resume & job description
-      if (!resumeText || !jobDescription) {
-        return NextResponse.json(
-          { error: "Both resumeText and jobDescription are required for mock interview." },
-          { status: 400 }
-        );
-      }
-
       const result = await generateInitialQuestions(track, resumeText, jobDescription);
 
       if (result.error || !result.questions) {
+        await refund(chargedUser);
+        chargedUser = null;
         return NextResponse.json(
           { error: `Failed to start interview session: ${result.error || "No questions generated"}` },
           { status: 500 }
@@ -100,6 +127,7 @@ export async function POST(req: NextRequest) {
       questionDetails,
       track,
     });
+    chargedUser = null; // the session exists, so the credit is spent
 
     return NextResponse.json({
       sessionId: session.sessionId,
@@ -110,6 +138,7 @@ export async function POST(req: NextRequest) {
       track: session.track || track,
     });
   } catch (error) {
+    await refund(chargedUser);
     const errMsg = error instanceof Error ? error.message : String(error);
     console.error("[/api/interview/start] Error:", error);
     return NextResponse.json(

@@ -31,10 +31,8 @@ function bandColor(band: number): string {
   return "text-beak-deep";
 }
 
-/** 0–10 relevance; older reports stored it out of 100. */
-export function relevanceOutOf10(score: number): number {
-  return score > 10 ? Math.round(score / 10) : Math.round(score);
-}
+import { relevanceOutOf10 } from "@/lib/reportScore";
+export { relevanceOutOf10 };
 
 /** A short readable name for a question: its IELTS part, method, round or interview stage. */
 export function getPromptLabel(questionNumber: number, track?: string, detail?: FeedbackCardProps["detail"]): string | null {

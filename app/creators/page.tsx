@@ -20,13 +20,29 @@ const CREATORS: Creator[] = [
       "Architected the full-stack Next.js engine, speech recognition pipelines, real-time LLM integrations, and session storage.",
     tag: "Founder & CEO",
   },
+  {
+    name: "Farhan Ashraf Muhaimin",
+    role: "Product Designing",
+    image: "/creators/farhan.jpg",
+    description:
+      "Crafting user-centric UI/UX design systems, modern visual ergonomics, and interactive experiences for Parrot.",
+    tag: "Design Lead",
+  },
+  {
+    name: "Raiyan Razi Rahman",
+    role: "Data Analyst",
+    image: "/creators/raiyan.jpg",
+    description:
+      "Engineered prompt-by-prompt speech metrics, filler word analytics, and quantitative IELTS criteria evaluation models.",
+    tag: "Data Lead",
+  },
 ];
 
 export default function CreatorsPage() {
   const router = useRouter();
 
   return (
-    <div className="max-w-3xl mx-auto space-y-10 px-4 sm:px-6 py-6 pb-20 text-ink">
+    <div className="max-w-5xl mx-auto space-y-10 px-4 sm:px-6 py-6 pb-20 text-ink">
       {/* Top Back Navigation */}
       <div className="flex items-center justify-between">
         <button
@@ -36,22 +52,22 @@ export default function CreatorsPage() {
           ← Back to Parrot
         </button>
         <span className="text-xs font-mono text-stone-soft font-bold uppercase tracking-wider">
-          Creator
+          Creators
         </span>
       </div>
 
       {/* Header */}
       <div className="text-center space-y-2 max-w-xl mx-auto">
         <h1 className="font-serif font-normal text-4xl sm:text-5xl text-ink">
-          Meet the Creator
+          Meet the Creators
         </h1>
         <p className="text-sm text-stone-muted leading-relaxed font-normal">
-          Full-stack engineering, speech pipelines, and real-time AI intelligence behind Parrot.
+          The team behind Parrot: engineering, design, and speech analytics.
         </p>
       </div>
 
-      {/* Creator Card */}
-      <div className="max-w-sm mx-auto w-full">
+      {/* Creator Cards */}
+      <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
         {CREATORS.map((creator) => (
           <div
             key={creator.name}

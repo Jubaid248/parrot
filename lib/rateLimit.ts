@@ -33,9 +33,46 @@ const limiters = {
   answer: limiter("answer", 120, "1 h"),
   end: limiter("end", 15, "1 h"),
   resume: limiter("resume", 20, "1 h"),
+  // Checkouts and manual payment reports: stops TrxID guessing and order spam
+  payment: limiter("payment", 10, "1 h"),
 };
 
 export type RateLimitKey = keyof typeof limiters;
+
+// Signed-out trial: a few answers per IP per day. Shared networks (a campus, a café)
+// share the budget, which is the trade-off for not asking for an account.
+const guestDaily = limiter("guest:d", 3, "1 d");
+// Across all guests, so one viral post can't spend the whole Groq quota
+const guestGlobal = limiter("guest:all", 300, "1 d");
+
+/** The visitor's IP as Vercel reports it (first x-forwarded-for entry). */
+export function clientIp(headers: Headers): string {
+  return headers.get("x-forwarded-for")?.split(",")[0]?.trim() || headers.get("x-real-ip") || "unknown";
+}
+
+/** Budget check for the no-sign-in trial. Returns a response to send back, or null to go ahead. */
+export async function guestRateLimit(ip: string): Promise<NextResponse | null> {
+  if (failClosed) {
+    return NextResponse.json({ error: "The free trial is temporarily unavailable. Sign in to practice." }, { status: 503 });
+  }
+  if (guestGlobal && !(await guestGlobal.limit("all")).success) {
+    return NextResponse.json(
+      { error: "The free trial is busy today. Sign in with Google to keep practicing." },
+      { status: 429 }
+    );
+  }
+  if (guestDaily) {
+    const { success, reset } = await guestDaily.limit(ip);
+    if (!success) {
+      const retryAfter = Math.max(1, Math.ceil((reset - Date.now()) / 1000));
+      return NextResponse.json(
+        { error: "You've used today's free tries. Sign in with Google to keep practicing, free." },
+        { status: 429, headers: { "Retry-After": String(retryAfter) } }
+      );
+    }
+  }
+  return null;
+}
 
 /**
  * Checks the given budgets for a user. Returns a 429 response to send back when

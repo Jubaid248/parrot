@@ -1,123 +1,77 @@
-/* eslint-disable react/no-unescaped-entities */
 "use client";
 
 import React from "react";
 
 interface IeltsIntroScreenProps {
+  /** The parts this session covers. */
+  parts: number[];
   onStartPractice: () => void;
 }
 
-export default function IeltsIntroScreen({ onStartPractice }: IeltsIntroScreenProps) {
+const PARTS = [
+  {
+    part: 1,
+    title: "Introduction and interview",
+    time: "4–5 minutes",
+    body: "Questions about you and three everyday topics. Two or three sentences is a full answer. If you don't give a reason, expect “Why?” or “Why not?”",
+  },
+  {
+    part: 2,
+    title: "Long turn",
+    time: "3–4 minutes",
+    body: "You get a topic card, one minute to prepare and space for notes. Then talk for one to two minutes. The examiner stops you at two minutes and asks a short question or two.",
+  },
+  {
+    part: 3,
+    title: "Discussion",
+    time: "4–5 minutes",
+    body: "Wider questions on the card's theme. Talk about people and society in general, give reasons, and expect the examiner to push your answers further.",
+  },
+];
+
+export default function IeltsIntroScreen({ parts, onStartPractice }: IeltsIntroScreenProps) {
+  const full = parts.length > 1;
   return (
-    <div className="max-w-3xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      {/* Header */}
-      <div className="text-center space-y-3 py-2">
-        <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-tealbird/10 border border-tealbird/30 text-xs font-bold text-tealbird-deep uppercase tracking-widest backdrop-blur-md">
-          🎓 Official Exam Format Simulator
-        </div>
-        <h1 className="font-serif font-normal text-4xl text-ink leading-tight">
-          IELTS Speaking Practice Test
+    <div className="mx-auto max-w-2xl space-y-6">
+      <div className="space-y-2 text-center">
+        <h1 className="font-serif text-4xl font-normal leading-tight text-ink">
+          {full ? "IELTS Speaking test" : `IELTS Speaking, Part ${parts[0]}`}
         </h1>
-        <p className="text-sm text-stone-muted max-w-lg mx-auto leading-relaxed">
-          Simulate all 3 parts of the official IELTS Speaking test with real-time AI scoring and estimated Band scores.
+        <p className="mx-auto max-w-md text-sm leading-relaxed text-stone-muted">
+          {full ? "11–14 minutes, all three parts in order." : "Just this part, run the way it is in the test."}
         </p>
       </div>
 
-      {/* Uncertified Disclaimer Banner */}
-      <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 flex items-start gap-3 backdrop-blur-md">
-        <span className="text-xl shrink-0">⚠️</span>
-        <div>
-          <p className="text-xs font-semibold text-amber-800 uppercase tracking-wider">
-            Practice Estimate Notice
-          </p>
-          <p className="text-xs text-amber-800 leading-relaxed mt-0.5">
-            Scores generated are practice estimates for self-assessment only and are <strong>not official or certified IELTS results</strong>.
-          </p>
-        </div>
-      </div>
-
-      {/* 3 Parts Format Breakdown */}
-      <div className="space-y-4">
-        <p className="text-[11px] font-semibold text-stone-muted uppercase tracking-widest">
-          Official 3-Part Exam Structure
-        </p>
-
-        <div className="grid grid-cols-1 gap-3">
-          {/* Part 1 */}
-          <div className="glass-card rounded-2xl p-5 space-y-2 border border-moss-light/30 bg-moss-light/5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-moss-deep uppercase tracking-wider flex items-center gap-2">
-                <span className="w-6 h-6 rounded-lg bg-moss-light/20 border border-moss-light/40 text-moss-deep flex items-center justify-center text-xs font-semibold">1</span>
-                Part 1: Personal & General Questions
-              </span>
-              <span className="text-[11px] font-mono text-moss">3 Topics • 7 Questions • 4–5 Min</span>
+      <ol className="divide-y divide-line overflow-hidden rounded-3xl border border-line bg-white">
+        {PARTS.filter((p) => parts.includes(p.part)).map((p) => (
+          <li key={p.part} className="px-5 py-4 sm:px-6">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+              <h2 className="font-semibold text-ink">
+                Part {p.part}: {p.title}
+              </h2>
+              <span className="text-sm text-moss">{p.time}</span>
             </div>
-            <p className="text-xs text-ink/80 leading-relaxed pl-8">
-              The examiner introduces themselves, then asks short questions about you: first your work, studies or home, then two everyday topics. Answer naturally in 2–3 sentences and add a reason or example.
-            </p>
-          </div>
+            <p className="mt-1 text-sm leading-relaxed text-stone-muted">{p.body}</p>
+          </li>
+        ))}
+      </ol>
 
-          {/* Part 2 */}
-          <div className="glass-card rounded-2xl p-5 space-y-2 border border-tealbird/40 bg-tealbird/5 shadow-lg shadow-tealbird-deep/10">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-tealbird-deep uppercase tracking-wider flex items-center gap-2">
-                <span className="w-6 h-6 rounded-lg bg-tealbird/20 border border-tealbird/40 text-tealbird-deep flex items-center justify-center text-xs font-semibold">2</span>
-                Part 2: Cue Card Long Turn
-              </span>
-              <span className="text-[11px] font-mono text-tealbird-deep">1 Min Prep • 1–2 Min Talk</span>
-            </div>
-            <p className="text-xs text-ink/80 leading-relaxed pl-8">
-              You get a cue card with four points to cover and exactly one minute to prepare (a timer appears). Then speak for one to two minutes. The examiner finishes with one short rounding-off question.
-            </p>
-          </div>
+      <ul className="list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-stone-muted">
+        <li>Didn&apos;t catch a question? Say “Sorry, could you repeat that?” and Tota will ask it again.</li>
+        <li>Tota won&apos;t comment on your answers, and moves on when time is up. That isn&apos;t a bad sign.</li>
+        {full && <li>Tota asks your name first, but doesn&apos;t keep it. At a test centre your ID is checked too.</li>}
+        <li>
+          Your band is a practice estimate, not an official IELTS result. Parrot is not affiliated with or endorsed by
+          the IELTS partners.
+        </li>
+      </ul>
 
-          {/* Part 3 */}
-          <div className="glass-card rounded-2xl p-5 space-y-2 border border-moss-light/30 bg-moss-light/5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-moss uppercase tracking-wider flex items-center gap-2">
-                <span className="w-6 h-6 rounded-lg bg-moss-light/20 border border-moss-light/40 text-moss flex items-center justify-center text-xs font-semibold">3</span>
-                Part 3: Two-Way Discussion
-              </span>
-              <span className="text-[11px] font-mono text-moss">2 Themes • 4–6 Questions • 4–5 Min</span>
-            </div>
-            <p className="text-xs text-ink/80 leading-relaxed pl-8">
-              A deeper discussion about society, linked to your cue card topic. Give opinions, compare past and present, and speculate about the future. The examiner may ask you to explain or extend an answer.
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* 4 Criteria Scoring Pill */}
-      <div className="glass-card rounded-2xl p-5 space-y-3 border border-line">
-        <p className="text-[11px] font-semibold text-stone-muted uppercase tracking-widest">
-          Scored Across 4 Official IELTS Criteria (Band 1.0–9.0):
-        </p>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-ink">
-          <div className="flex items-center gap-2 p-2.5 rounded-xl bg-cream/60 border border-line">
-            <span className="text-tealbird-deep">✓</span> Fluency & Coherence
-          </div>
-          <div className="flex items-center gap-2 p-2.5 rounded-xl bg-cream/60 border border-line">
-            <span className="text-moss">✓</span> Lexical Resource
-          </div>
-          <div className="flex items-center gap-2 p-2.5 rounded-xl bg-cream/60 border border-line">
-            <span className="text-moss">✓</span> Grammatical Range
-          </div>
-          <div className="flex items-center gap-2 p-2.5 rounded-xl bg-cream/60 border border-line">
-            <span className="text-amber-800">✓</span> Pronunciation
-          </div>
-        </div>
-      </div>
-
-      {/* Action Button */}
       <button
         type="button"
         onClick={onStartPractice}
-        className="w-full py-4 px-6 rounded-2xl bg-moss hover:bg-moss-deep text-white font-semibold text-sm tracking-wide transition-all shadow-xl shadow-tealbird/30 hover:shadow-tealbird/50 hover:scale-[1.01] flex items-center justify-center gap-2"
+        className="flex w-full items-center justify-center gap-2 rounded-2xl bg-moss px-6 py-4 text-base font-semibold text-cream transition-colors hover:bg-moss-deep"
       >
-        <span>Launch IELTS Practice Exam Session</span>
-        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-          <path strokeLinecap="round" strokeLinejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" />
-        </svg>
+        {full ? "Begin the test" : `Begin Part ${parts[0]}`} <span aria-hidden="true">→</span>
       </button>
     </div>
   );

@@ -3,7 +3,8 @@
 import React, { useEffect, useRef, useState } from "react";
 
 interface SystemCheckProps {
-  onStartInterview: (mode: "practice" | "serious") => void;
+  /** `typed`: the user chose to type answers (practice mode, non-IELTS tracks only). */
+  onStartInterview: (mode: "practice" | "serious", typed: boolean) => void;
   trackName?: string;
   onRequestCamera: () => Promise<boolean>;
   cameraActive: boolean;
@@ -27,6 +28,7 @@ const MODES = {
 /** One small card: pick a mode, (for a real interview) turn on camera and mic, start. */
 export default function SystemCheck({
   onStartInterview,
+  trackName,
   onRequestCamera,
   cameraActive,
   cameraError,
@@ -36,6 +38,8 @@ export default function SystemCheck({
   const [micActive, setMicActive] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
   const [requesting, setRequesting] = useState(false);
+  const [micError, setMicError] = useState("");
+  const [typed, setTyped] = useState(false);
 
   const streamRef = useRef<MediaStream | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -45,8 +49,11 @@ export default function SystemCheck({
   const handleEnableMedia = async () => {
     setRequesting(true);
     try {
-      const ok = await onRequestCamera();
-      if (!ok) return;
+      // IELTS is marked on what you say, so it needs no camera
+      if (!isIelts) {
+        const ok = await onRequestCamera();
+        if (!ok) return;
+      }
 
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
@@ -70,7 +77,8 @@ export default function SystemCheck({
       };
       tick();
     } catch {
-      // Permission problems surface through cameraError
+      // Permission problems surface through cameraError (and micError for IELTS)
+      if (isIelts) setMicError("Microphone access was blocked. Allow it in your browser to take the test.");
     } finally {
       setRequesting(false);
     }
@@ -87,7 +95,8 @@ export default function SystemCheck({
   }, []);
 
   const serious = mode === "serious";
-  const devicesReady = cameraActive && micActive;
+  const isIelts = trackName === "ielts-speaking";
+  const devicesReady = (isIelts || cameraActive) && micActive;
   const canStart = !serious || devicesReady;
   const copy = MODES[mode];
 
@@ -116,14 +125,21 @@ export default function SystemCheck({
                 mode === m ? "text-ink" : "text-stone-muted hover:text-ink"
               }`}
             >
-              {m === "practice" ? "Practice" : "Real interview"}
+              {m === "practice" ? "Practice" : isIelts ? "Real test" : "Real interview"}
             </button>
           ))}
         </div>
 
         {/* What this mode means */}
         <div key={mode} className="mt-4 flex min-h-[30px] flex-wrap justify-center gap-2">
-          {copy.chips.map((chip, i) => (
+          {(isIelts
+            ? serious
+              ? ["Full screen", "Questions by ear", "Records automatically"]
+              : ["Your own pace", "Tap to record"]
+            : !serious && typed
+            ? ["Your own pace", "Type your answers"]
+            : copy.chips
+          ).map((chip, i) => (
             <span
               key={chip}
               className="animate-chip-in inline-flex items-center gap-1.5 rounded-full border border-line bg-paper px-3 py-1.5 text-xs text-ink"
@@ -134,6 +150,25 @@ export default function SystemCheck({
             </span>
           ))}
         </div>
+
+        {/* No mic, a noisy room or a slow connection: answer in writing instead (practice only) */}
+        {!serious && !isIelts && (
+          <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-2xl border border-line bg-paper px-4 py-3 text-left">
+            <input
+              type="checkbox"
+              checked={typed}
+              onChange={(e) => setTyped(e.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-moss"
+            />
+            <span>
+              <span className="block text-sm font-medium text-ink">Type my answers instead</span>
+              <span className="block text-xs text-stone-muted">
+                For no mic, a noisy room or a slow connection. You get feedback on content and structure; pace and filler
+                words aren&apos;t scored.
+              </span>
+            </span>
+          </label>
+        )}
 
         {/* Real interview needs camera and mic */}
         {serious && (
@@ -146,7 +181,7 @@ export default function SystemCheck({
                 }`}
               />
               <span className="text-sm font-medium text-ink">
-                {devicesReady ? "Camera and mic ready" : "Camera and mic needed"}
+                {isIelts ? (devicesReady ? "Mic ready" : "Mic needed") : devicesReady ? "Camera and mic ready" : "Camera and mic needed"}
               </span>
             </div>
             {devicesReady ? (
@@ -172,7 +207,13 @@ export default function SystemCheck({
           </div>
         )}
 
-        {serious && cameraError && (
+        {serious && isIelts && micError && (
+          <p role="alert" className="mt-2 rounded-xl border border-beak/30 bg-beak-soft p-2.5 text-left text-xs text-beak-deep">
+            {micError}
+          </p>
+        )}
+
+        {serious && !isIelts && cameraError && (
           <p role="alert" className="mt-2 rounded-xl border border-beak/30 bg-beak-soft p-2.5 text-left text-xs text-beak-deep">
             {cameraError}
           </p>
@@ -180,15 +221,15 @@ export default function SystemCheck({
 
         <button
           type="button"
-          onClick={() => onStartInterview(mode)}
+          onClick={() => onStartInterview(mode, !serious && !isIelts && typed)}
           disabled={!canStart}
           className={`mt-6 flex w-full items-center justify-center gap-2 rounded-2xl py-4 text-base font-semibold text-cream transition-all duration-200 hover:-translate-y-px disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-35 ${
             serious ? "bg-ink hover:bg-moss-deep" : "bg-moss hover:bg-moss-deep"
           }`}
         >
-          {copy.start} <span aria-hidden="true">→</span>
+          {serious && isIelts ? "Start test" : copy.start} <span aria-hidden="true">→</span>
         </button>
-        <p className="mt-3 text-xs text-stone-soft">{copy.fine}</p>
+        {!(isIelts && !serious) && <p className="mt-3 text-xs text-stone-soft">{copy.fine}</p>}
       </div>
     </div>
   );

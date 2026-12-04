@@ -13,8 +13,9 @@ import { sanitizeTally } from "@/lib/bodyLanguage/metrics";
 import { transcribeAudio } from "@/lib/ai/transcribe";
 import { requireUser, requireOwnedSession } from "@/lib/auth";
 import { rateLimit } from "@/lib/rateLimit";
-import { generateFollowUp } from "@/lib/ai/llm";
+import { classifyWorkStudy, generateFollowUp } from "@/lib/ai/llm";
 import type { FollowUpStyle } from "@/lib/config/sessionScript";
+import { MAX_REPEATS, NO_ANSWER, detectBranch, isRepeatRequest, isWhyPrompt, longTurnPrompt, nextIeltsIndex, topicTimeIsUp, whyPrompt } from "@/lib/ielts/examiner";
 
 /**
  * Which follow-up (if any) Tota asks after a main answer. Scripted tracks set
@@ -31,6 +32,11 @@ const MOVEMENT_SCORES = new Set(["low", "moderate", "high"]);
 
 // Role-plays where the counterpart must remember what was already said
 const CONVERSATIONAL_TRACKS = new Set(["negotiation-practice"]);
+
+// About 3 MB of audio: twice what the longest allowed answer produces
+const MAX_AUDIO_BASE64_CHARS = 4_000_000;
+// About 800 words: longer than any spoken answer the recorder allows
+const MAX_TYPED_CHARS = 6000;
 
 function formatHistory(answers: any[]): string {
   return [...answers]
@@ -67,11 +73,14 @@ export async function POST(req: NextRequest) {
       questionIndex: clientQuestionIndex,
       isFollowUp: clientIsFollowUp,
       liveText,
+      repeatCount,
       track = "mock-interview",
       eyeContactPercent,
       movementScore,
       bodyLanguage,
+      inputMode: rawInputMode,
     } = await req.json();
+    const typed = rawInputMode === "typed";
 
     const blData = {
       eyeContactPercent:
@@ -86,10 +95,26 @@ export async function POST(req: NextRequest) {
     const duration =
       typeof audioDuration === "number" && Number.isFinite(audioDuration) ? Math.min(3600, Math.max(0, audioDuration)) : 0;
 
-    if (typeof sessionId !== "string" || !sessionId || typeof audioBase64 !== "string" || !audioBase64) {
+    if (typeof sessionId !== "string" || !sessionId) {
+      return NextResponse.json({ error: "sessionId is required." }, { status: 400 });
+    }
+    // A typed answer carries its text in liveText and has no recording
+    if (typed) {
+      if (typeof liveText !== "string" || !liveText.trim()) {
+        return NextResponse.json({ error: "Type an answer before sending." }, { status: 400 });
+      }
+      if (liveText.length > MAX_TYPED_CHARS) {
+        return NextResponse.json({ error: "That answer is too long. Keep it under about 800 words." }, { status: 413 });
+      }
+    } else if (typeof audioBase64 !== "string" || !audioBase64) {
+      return NextResponse.json({ error: "sessionId and audioBase64 are required." }, { status: 400 });
+    }
+    // The recorder caps answers at 4 minutes at 32 kbps (about 1.3 MB of base64); anything far
+    // bigger is not a normal answer. Vercel also refuses request bodies over 4.5 MB.
+    if (typeof audioBase64 === "string" && audioBase64.length > MAX_AUDIO_BASE64_CHARS) {
       return NextResponse.json(
-        { error: "sessionId and audioBase64 are required." },
-        { status: 400 }
+        { error: "That recording is too long. Keep answers under about 4 minutes." },
+        { status: 413 }
       );
     }
 
@@ -97,6 +122,10 @@ export async function POST(req: NextRequest) {
     const owned = await requireOwnedSession(sessionId, user.value);
     if (!owned.ok) return owned.response;
     const session = owned.value;
+    // IELTS Speaking is a speaking test, so it is always answered out loud
+    if (typed && session.track === "ielts-speaking") {
+      return NextResponse.json({ error: "IELTS Speaking answers have to be spoken." }, { status: 400 });
+    }
 
     // The server's copy of the session decides which question this answer belongs to.
     // A retry that arrives after the session already moved on is rejected rather than
@@ -152,12 +181,33 @@ export async function POST(req: NextRequest) {
         const trResult = await transcribeAudio(audioBase64);
         transcript = trResult.text || "";
       } catch (err) {
-        console.warn("[Answer API] transcribeAudio failed, using fallback:", err);
-        transcript = "No response detected.";
+        // Saving "no response" here would throw the answer away; free the turn so the
+        // candidate can send the same recording again instead
+        console.warn("[Answer API] transcribeAudio failed:", err);
+        await releaseTurn(sessionId);
+        lockedSessionId = null;
+        return NextResponse.json(
+          { error: "Transcription is unavailable right now.", retryable: true },
+          { status: 503 }
+        );
       }
     }
 
     const effectiveTrack = session.track || track || "mock-interview";
+    const isIelts = effectiveTrack === "ielts-speaking";
+    const ieltsDetails: any[] = isIelts && Array.isArray(session.questionDetails) ? session.questionDetails : [];
+
+    // "Sorry, could you repeat that?" or silence: the examiner asks again instead of
+    // counting it as the answer, then moves on if it keeps happening
+    if (isIelts && (isFollowUp || ieltsDetails[idx]?.kind !== "cue-card")) {
+      const heardNothing = !transcript.trim() || transcript === "No response detected.";
+      const repeats = typeof repeatCount === "number" && Number.isFinite(repeatCount) ? repeatCount : 0;
+      if (repeats < MAX_REPEATS && (isRepeatRequest(transcript) || (heardNothing && repeats === 0))) {
+        await releaseTurn(sessionId);
+        return NextResponse.json({ repeat: true, questionIndex: idx, totalQuestions, isFollowUp });
+      }
+    }
+    if (!transcript.trim()) transcript = NO_ANSWER;
 
     const isConversational = CONVERSATIONAL_TRACKS.has(effectiveTrack);
     const loadHistory = async () =>
@@ -165,7 +215,11 @@ export async function POST(req: NextRequest) {
 
     // Moves the session to the next scripted question, or marks it complete
     const advance = async (lastLineSaid: string) => {
-      const nextIndex = idx + 1;
+      // The IELTS examiner keeps to time and skips questions that don't apply
+      const nextIndex =
+        ieltsDetails.length === totalQuestions
+          ? nextIeltsIndex(ieltsDetails, await getAnswersForSession(sessionId), idx)
+          : idx + 1;
 
       if (nextIndex >= totalQuestions) {
         await updateInterviewSession(sessionId, {
@@ -224,9 +278,29 @@ export async function POST(req: NextRequest) {
     }
 
     const detail = session.questionDetails?.[idx];
-    const style = resolveFollowUpStyle(effectiveTrack, detail);
+
+    // The examiner checks who you are, but your name isn't part of the test, so it isn't kept
+    if (detail?.kind === "identity") {
+      transcript = "";
+      return advance(questionText);
+    }
+
+    let style = resolveFollowUpStyle(effectiveTrack, detail);
 
     let followUpQuestion: string | null = null;
+    if (isIelts && detail) {
+      const earlier = await getAnswersForSession(sessionId);
+      const soFar = [
+        ...earlier,
+        { questionIndex: idx, answerTranscript: transcript, audioDuration: duration },
+      ];
+      const outOfTime = topicTimeIsUp(ieltsDetails, soFar, detail.group);
+      if (detail.kind === "cue-card") followUpQuestion = longTurnPrompt(duration, transcript);
+      else if (detail.why && !outOfTime) followUpQuestion = whyPrompt(transcript, earlier.filter((a: any) => isWhyPrompt(a.followUpText)).length);
+      // No probing once the topic's time is up, or when there was no answer to probe
+      if (outOfTime || transcript === NO_ANSWER) style = null;
+    }
+
     if (style) {
       // Mock interviews also give the interviewer the CV and JD so it can verify claims
       const result = await generateFollowUp(effectiveTrack, questionText, transcript, {
@@ -244,15 +318,20 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // "Do you work, or are you a student?" decides which questions come next
+    const branch = detail?.branchOpener ? (await classifyWorkStudy(transcript)) ?? detectBranch(transcript) : null;
+
     await createAnswerRecord({
       sessionId,
       questionIndex: idx,
       questionText,
       answerTranscript: transcript,
       audioDuration: duration,
+      ...(branch ? { branch } : {}),
       ...(followUpQuestion ? { followUpText: followUpQuestion } : {}),
       ...blData,
       bodyLanguage: blTally as unknown as Record<string, unknown> | null,
+      ...(typed ? { inputMode: "typed" as const } : {}),
     });
 
     if (!followUpQuestion) return advance(questionText);
