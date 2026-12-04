@@ -19,6 +19,8 @@ const config: Config = {
         stone: { muted: "#5E6656", soft: "#656D5F" },
         beak: { DEFAULT: "#E2432B", deep: "#A8301F", soft: "#FCE9E4" },
         tealbird: { DEFAULT: "#2E9F9C", deep: "#1E7884", light: "#57C6B8" },
+        // Growth Sage: practice progress (minutes, streaks)
+        sage: { DEFAULT: "#059669", soft: "#ECFDF5" },
       },
       fontFamily: {
         serif: ["var(--font-serif)"],

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   updateInterviewSession,
   getAnswersForSession,
+  getFeedbackReport,
 } from "@/lib/store";
 import { generateFeedbackReport, FeedbackUnavailableError } from "@/lib/ai/llm";
 import { requireUser, requireOwnedSession } from "@/lib/auth";
@@ -31,6 +32,13 @@ export async function POST(req: NextRequest) {
     if (!owned.ok) return owned.response;
     const session = owned.value;
 
+    // The page asks for the report as soon as the last answer is in; a second request
+    // (the user pressing the button) gets that report instead of a new one
+    if (session.status === "completed") {
+      const existing = await getFeedbackReport(sessionId);
+      if (existing) return NextResponse.json({ sessionId, report: existing });
+    }
+
     const answers = await getAnswersForSession(sessionId);
     if (answers.length === 0) {
       return NextResponse.json(
@@ -45,6 +53,8 @@ export async function POST(req: NextRequest) {
       sessionId: session.sessionId,
       jobDescription: session.jobDescription,
       resumeText: session.resumeText,
+      // So each IELTS answer is marked as the part it belongs to
+      ...(effectiveTrack === "ielts-speaking" ? { questionDetails: session.questionDetails } : {}),
       answers,
     });
 

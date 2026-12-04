@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import FileUpload from "@/components/FileUpload";
 import { friendlyError, requestErrorFrom } from "@/lib/friendlyError";
+import { OUT_OF_CREDITS_URL } from "@/lib/useLaunchTrack";
 
 const DRAFT_JD = "parrot_draft_jd";
 const DRAFT_RESUME = "parrot_draft_resume";
@@ -83,6 +84,10 @@ export default function MockInterviewSetupPage() {
         }),
       });
 
+      if (res.status === 402) {
+        router.push(OUT_OF_CREDITS_URL);
+        return;
+      }
       if (!res.ok) throw await requestErrorFrom(res);
       const data = await res.json();
 

@@ -1,6 +1,16 @@
 import mongoose, { Schema, Document, Model } from "mongoose";
 
+/** Band for each IELTS Speaking criterion, judged over the whole test. */
+export interface IIeltsBands {
+  fluencyCoherence: number;
+  lexicalResource: number;
+  grammaticalRange: number;
+  pronunciation: number;
+}
+
 export interface IPerAnswerFeedback {
+  /** Position in the session's question list; IELTS sessions skip some questions. */
+  questionIndex?: number;
   questionText: string;
   answerTranscript: string;
   followUpText: string | null;
@@ -31,6 +41,8 @@ export interface IPerAnswerFeedback {
   grammaticalRange?: number;
   pronunciation?: number;
   overallBand?: number;
+  /** "typed": pace and filler words weren't measured for this answer. */
+  inputMode?: "voice" | "typed";
 }
 
 export interface IFeedbackReport extends Document {
@@ -41,14 +53,18 @@ export interface IFeedbackReport extends Document {
   avgPace: number;
   overallSummary: string;
   overallBand?: number;
+  ieltsBands?: IIeltsBands | null;
   avgEyeContactPercent?: number | null;
   overallMovementScore?: "low" | "moderate" | "high" | null;
   bodyLanguageReport?: Record<string, unknown> | null;
+  /** Set only while the owner shares a public scorecard; random and unguessable. */
+  shareId?: string;
   createdAt: Date;
 }
 
 const PerAnswerFeedbackSchema = new Schema<IPerAnswerFeedback>(
   {
+    questionIndex: { type: Number },
     questionText: { type: String, required: true },
     answerTranscript: { type: String, required: true },
     followUpText: { type: String, default: null },
@@ -82,6 +98,7 @@ const PerAnswerFeedbackSchema = new Schema<IPerAnswerFeedback>(
     grammaticalRange: { type: Number },
     pronunciation: { type: Number },
     overallBand: { type: Number },
+    inputMode: { type: String, enum: ["voice", "typed"], default: "voice" },
   },
   { _id: false }
 );
@@ -95,9 +112,12 @@ const FeedbackReportSchema = new Schema<IFeedbackReport>(
     avgPace: { type: Number, default: 0 },
     overallSummary: { type: String, default: "" },
     overallBand: { type: Number },
+    ieltsBands: { type: Schema.Types.Mixed, default: null },
     avgEyeContactPercent: { type: Number, default: null },
     overallMovementScore: { type: String, enum: ["low", "moderate", "high", null], default: null },
     bodyLanguageReport: { type: Schema.Types.Mixed, default: null },
+    // No default: a sparse unique index skips reports that were never shared
+    shareId: { type: String, index: { unique: true, sparse: true } },
   },
   { timestamps: true }
 );

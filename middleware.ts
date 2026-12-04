@@ -3,7 +3,7 @@ import { auth } from "@/auth";
 
 // Pages that need a signed-in user. API routes check auth themselves so they
 // can answer with JSON instead of a sign-in redirect.
-const PROTECTED_PAGES = ["/mock-interview", "/interview", "/report", "/account"];
+const PROTECTED_PAGES = ["/mock-interview", "/interview", "/report", "/account", "/ielts", "/admin"];
 
 export default auth((req) => {
   const { pathname, search } = req.nextUrl;
@@ -16,5 +16,5 @@ export default auth((req) => {
 });
 
 export const config = {
-  matcher: ["/mock-interview/:path*", "/interview/:path*", "/report/:path*", "/account/:path*"],
+  matcher: ["/mock-interview/:path*", "/interview/:path*", "/report/:path*", "/account/:path*", "/ielts/:path*", "/admin/:path*"],
 };

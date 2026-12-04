@@ -4,6 +4,8 @@
  */
 
 import { saveFeedbackReport } from "@/lib/store";
+import type { IIeltsBands } from "@/lib/models/FeedbackReport";
+import { groqChat, timeLeft, type ChatMessage } from "@/lib/ai/groq";
 import {
   BANNED_TOPIC_PATTERN,
   FOLLOW_UP_RULES,
@@ -54,7 +56,7 @@ export const promptTemplates: Record<string, TrackPromptTemplate> = {
     systemPromptFollowUp:
       "You are an official IELTS Speaking examiner conducting Part 3 (Two-way Discussion). Based on the candidate's Part 2 Cue Card topic and their spoken responses so far, generate ONE Part 3 discussion question. Part 3 questions MUST be abstract, analytical, and broader in scope than Part 1 or Part 2 (focusing on societal trends, opinions, comparisons, future predictions, or causes and effects related to the cue card topic). Do NOT ask personal questions about the candidate's own life. Return ONLY the text of the discussion question.",
     feedbackSystemPrompt:
-      "You are an expert IELTS Speaking coach evaluating a candidate's full 3-part speaking test transcript. CRITICAL: This is an uncertified practice estimate only — NEVER claim or imply that this is an official or certified IELTS score. Evaluate each response using the 4 official IELTS criteria on a 1.0 - 9.0 band scale (half bands like 5.5, 6.0, 6.5, 7.0 allowed): 1) Fluency & Coherence (fluencyCoherence) — use filler-word counts and speaking pace WPM as supporting signals; 2) Lexical Resource (lexicalResource) — vocabulary range, precision, and collocation; 3) Grammatical Range & Accuracy (grammaticalRange); 4) Pronunciation (pronunciation) — clarity, stress, and intonation based on transcript indicators. Calculate overallBand as the average of the 4 criteria rounded to the nearest half band. For each answer, provide specific whatWorked feedback, whatToImprove feedback, and a high-scoring rewrittenExample. Output a valid JSON object matching the requested schema.",
+      "You are an expert IELTS Speaking coach evaluating the transcript of a candidate's speaking test, or of a single part of it. CRITICAL: This is an uncertified practice estimate only — NEVER claim or imply that this is an official or certified IELTS score. Evaluate each response using the 4 official IELTS criteria on a 1.0 - 9.0 band scale (half bands like 5.5, 6.0, 6.5, 7.0 allowed): 1) Fluency & Coherence (fluencyCoherence) — use filler-word counts and speaking pace WPM as supporting signals; 2) Lexical Resource (lexicalResource) — vocabulary range, precision, and collocation; 3) Grammatical Range & Accuracy (grammaticalRange); 4) Pronunciation (pronunciation) — you cannot hear the candidate, so give a cautious numeric estimate only and never write about pronunciation, clarity, accent or intonation in any text field. Calculate overallBand as the average of the 4 criteria rounded to the nearest half band. For each answer, provide specific whatWorked feedback, whatToImprove feedback, and a high-scoring rewrittenExample. Output a valid JSON object matching the requested schema.",
   },
 };
 
@@ -65,9 +67,26 @@ const DEFAULT_MODELS = [
   "llama-3.1-8b-instant",
 ];
 
+// Listing models costs a round trip, so the list is kept for a while
+let modelCache: { models: string[]; at: number } | null = null;
+const MODEL_CACHE_MS = 15 * 60 * 1000;
+
+/** gpt-oss models think before answering; for these short, structured tasks a little is enough. */
+function reasoningFor(model: string): { reasoning_effort?: "low" } {
+  return model.includes("gpt-oss") ? { reasoning_effort: "low" } : {};
+}
+
 async function getAvailableModels(apiKey: string): Promise<string[]> {
+  if (modelCache && Date.now() - modelCache.at < MODEL_CACHE_MS) return modelCache.models;
+  const models = await listModels(apiKey);
+  if (models !== DEFAULT_MODELS) modelCache = { models, at: Date.now() };
+  return models;
+}
+
+async function listModels(apiKey: string): Promise<string[]> {
   try {
     const res = await fetch("https://api.groq.com/openai/v1/models", {
+      signal: AbortSignal.timeout(5000),
       headers: { Authorization: `Bearer ${apiKey.trim()}` },
     });
     if (res.ok) {
@@ -138,32 +157,27 @@ export async function generateInitialQuestions(
   const userMessageContent = `RESUME:\n${resumeText}\n\nJOB DESCRIPTION:\n${jobDescription}\n\nOPENING ANGLE for the Introduction question: ${pickIntroAngle()}\n\nPlease generate exactly ${questionCount} interview questions following the blueprint, as a JSON object with "roleTitle" and a "questions" array.`;
   const models = await getAvailableModels(apiKey);
   const errors: string[] = [];
+  // The start route allows 60s; leave room to save the session afterwards
+  const deadline = Date.now() + 50_000;
 
   for (const model of models) {
+    if (timeLeft(deadline) < 2000) {
+      errors.push("Ran out of time before trying the remaining models.");
+      break;
+    }
     try {
-      const sendRequest = async (messages: Array<{ role: string; content: string }>) => {
-        const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${apiKey.trim()}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            model,
-            messages,
-            response_format: { type: "json_object" },
-            temperature: 0.7,
-          }),
+      const sendRequest = (messages: ChatMessage[]) =>
+        groqChat({
+          apiKey,
+          model,
+          messages,
+          label: "questions",
+          json: true,
+          temperature: 0.7,
+          maxTokens: 3000,
+          timeoutMs: 25_000,
+          deadline,
         });
-
-        if (!response.ok) {
-          const errorText = await response.text();
-          throw new Error(`Groq API (${model} status ${response.status}): ${errorText}`);
-        }
-
-        const data = await response.json();
-        return data.choices[0]?.message?.content || "";
-      };
 
       const initialMessages = [
         { role: "system", content: template.systemPrompt || "" },
@@ -256,6 +270,40 @@ function isValidPlan(plan: ParsedQuestionPlan | null, expectedCount: number): pl
   return !plan.questions.some((q) => BANNED_TOPIC_PATTERN.test(q));
 }
 
+const BRANCH_PROMPT = `An IELTS examiner asked: "Do you work, or are you a student?" Classify the candidate's spoken answer (it may contain speech-recognition errors).
+Reply with exactly one word:
+work - they have a job now (including part-time, self-employed, or working while also studying, if work is their main activity)
+study - they are a student now (school, college, university, a course)
+graduate - they have recently finished their studies and are not working yet
+other - none of these (unemployed, at home, retired, taking a break, unclear)`;
+
+/** Which questions should follow the work/study opener. Fast model; null if it fails. */
+export async function classifyWorkStudy(transcript: string): Promise<"work" | "study" | "graduate" | "other" | null> {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey || !transcript.trim()) return null;
+  try {
+    const content = await groqChat({
+      apiKey,
+      model: "llama-3.1-8b-instant",
+      messages: [
+        { role: "system", content: BRANCH_PROMPT },
+        { role: "user", content: transcript.slice(0, 600) },
+      ],
+      label: "branch",
+      temperature: 0,
+      maxTokens: 3,
+      timeoutMs: 4000,
+      // No rate-limit wait here: a keyword fallback is ready if this fails
+      deadline: Date.now() + 4000,
+    });
+    const word = String(content).trim().toLowerCase();
+    const match = /^(work|study|graduate|other)\b/.exec(word);
+    return match ? (match[1] as "work" | "study" | "graduate" | "other") : null;
+  } catch {
+    return null;
+  }
+}
+
 export type FollowUpResult =
   | { followUpQuestion: string; error?: never }
   | { followUpQuestion?: never; error: string };
@@ -332,17 +380,25 @@ export async function generateFollowUp(
 
   const models = await getAvailableModels(apiKey);
   const errors: string[] = [];
+  // The candidate is waiting for Tota to speak; if no model answers quickly the route moves on without a follow-up
+  const deadline = Date.now() + 15_000;
 
   for (const model of models) {
+    if (timeLeft(deadline) < 2000) {
+      errors.push("Ran out of time before trying the remaining models.");
+      break;
+    }
     try {
-      const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey.trim()}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
+      const content = await groqChat({
+          apiKey,
           model,
+          label: "follow-up",
+          timeoutMs: 8000,
+          deadline,
+          temperature: 0.7,
+          // Reasoning tokens count toward this, so it is generous for a one-line question
+          maxTokens: 1000,
+          extra: reasoningFor(model),
           messages: [
             { role: "system", content: scriptedStyle ? FOLLOW_UP_PROMPTS[scriptedStyle] : template.systemPromptFollowUp },
             {
@@ -352,17 +408,9 @@ export async function generateFollowUp(
                 : buildFollowUpUserMessage(currentQuestion, userAnswerTranscript, context),
             },
           ],
-          temperature: 0.7,
-        }),
       });
 
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`Groq API (${model} status ${response.status}): ${errorText}`);
-      }
-
-      const data = await response.json();
-      let followUpQuestion = data.choices[0]?.message?.content || "";
+      let followUpQuestion = content;
       followUpQuestion = followUpQuestion.trim().replace(/^["']|["']$/g, "").trim();
 
       if (followUpQuestion) {
@@ -444,21 +492,26 @@ export async function generateFeedbackReport(track: string, session: any): Promi
     const followUpTranscript = answer.followUpTranscript || "";
     const combinedTranscript = `${mainTranscript} ${followUpTranscript}`.trim();
 
-    const mainFillers = detectFillerWords(mainTranscript);
-    const followUpFillers = followUpTranscript ? detectFillerWords(followUpTranscript) : [];
+    // Typed answers have no voice, so filler words and pace aren't measured for them
+    const typed = answer.inputMode === "typed";
+    const mainFillers = typed ? [] : detectFillerWords(mainTranscript);
+    const followUpFillers = followUpTranscript && !typed ? detectFillerWords(followUpTranscript) : [];
     const allFillers = [...mainFillers, ...followUpFillers];
     const fillerCount = allFillers.length;
     totalFillerCount += fillerCount;
 
-    const duration = answer.audioDurationSeconds || answer.audioDuration || 0;
-    const pace = calculateSpeakingPace(combinedTranscript, duration);
+    // The transcript below includes the follow-up, so its time has to count too
+    const duration =
+      (answer.audioDurationSeconds || answer.audioDuration || 0) + (followUpTranscript ? answer.followUpAudioDuration || 0 : 0);
+    const pace = typed ? 0 : calculateSpeakingPace(combinedTranscript, duration);
     if (pace > 0) {
       totalPace += pace;
       paceCount++;
     }
 
     // Main answer + follow-up eye-movement/posture tallies, scored together
-    const q = (typeof answer.questionIndex === "number" ? answer.questionIndex : answerIdx) + 1;
+    // Numbered as the report lists them: IELTS sessions skip some questions
+    const q = answerIdx + 1;
     const blTally = mergeTallies([
       { tally: answer.bodyLanguage, q },
       { tally: answer.followUpBodyLanguage, q },
@@ -481,6 +534,8 @@ export async function generateFeedbackReport(track: string, session: any): Promi
     }
 
     return {
+      questionIndex: typeof answer.questionIndex === "number" ? answer.questionIndex : answerIdx,
+      speakingSeconds: Math.round(duration),
       questionText: answer.questionText,
       answerTranscript: mainTranscript,
       followUpText: answer.followUpText || null,
@@ -488,6 +543,7 @@ export async function generateFeedbackReport(track: string, session: any): Promi
       fillerWordCount: fillerCount,
       fillerWords: allFillers,
       speakingPace: pace,
+      inputMode: typed ? ("typed" as const) : ("voice" as const),
       eyeContactPercent: eyeContact,
       movementScore: movement,
       bodyLanguage: bodyLanguage
@@ -507,6 +563,7 @@ export async function generateFeedbackReport(track: string, session: any): Promi
   // 2. LLM Call to Groq (wrapped in try/catch)
   let llmFeedbackList: any[] = [];
   let overallSummary = "";
+  let ieltsBands: IIeltsBands | null = null;
 
   try {
     const apiKey = process.env.GROQ_API_KEY;
@@ -523,7 +580,7 @@ export async function generateFeedbackReport(track: string, session: any): Promi
 
     const fullTranscript = perAnswerMetrics
       .map((m, i) => {
-        const detail = session.questionDetails?.[i] || {};
+        const detail = session.questionDetails?.[m.questionIndex] || {};
         const ieltsKind = detail.kind === "cue-card" ? " cue card" : detail.kind === "rounding-off" ? " rounding-off question" : "";
         const frameworkName = isIelts
           ? `IELTS Part ${detail.part || (i < 2 ? 1 : i === 2 ? 2 : 3)}${ieltsKind}${detail.topic ? `, ${detail.topic}` : ""}`
@@ -535,8 +592,13 @@ export async function generateFeedbackReport(track: string, session: any): Promi
           track === "mock-interview"
             ? `${detail.stage || frameworkName}${detail.difficulty ? `, ${detail.difficulty}` : ""}`
             : frameworkName;
-        const blLine = m.bodyLanguage ? `\n${summarizeForPrompt(m.bodyLanguage as any)}` : "";
-        return `Q${i + 1} (${label}): ${m.questionText}${intent}${blLine}\nCandidate Answer: ${m.answerTranscript}\n(Filler Words: ${m.fillerWordCount}, Pace: ${m.speakingPace} WPM)${
+        // IELTS marks language only, so the examiner never sees the webcam measurements
+        const blLine = m.bodyLanguage && !isIelts ? `\n${summarizeForPrompt(m.bodyLanguage as any)}` : "";
+        return `Q${i + 1} (${label}): ${m.questionText}${intent}${blLine}\nCandidate Answer: ${m.answerTranscript}\n${
+          m.inputMode === "typed"
+            ? "(Typed answer, not spoken: judge content and structure only; do not comment on pace, filler words or delivery)"
+            : `(Filler Words: ${m.fillerWordCount}, Pace: ${m.speakingPace} WPM${isIelts ? `, Spoke for: ${m.speakingSeconds} seconds` : ""})`
+        }${
           m.followUpText
             ? `\nFollow-up: ${m.followUpText}\nFollow-up Answer: ${m.followUpTranscript || "(not answered)"}`
             : ""
@@ -555,11 +617,19 @@ export async function generateFeedbackReport(track: string, session: any): Promi
     const feedbackContext = `${trackBrief}JOB DESCRIPTION:\n${session.jobDescription || "N/A"}\n\nRESUME:\n${session.resumeText || "N/A"}\n\nFULL TRANSCRIPT:\n${fullTranscript}`;
 
     const numAnswers = answers.length;
-    const bodyLanguageNote = bodyLanguageReport
+    const bodyLanguageNote = bodyLanguageReport && !isIelts
       ? `\n\nSome answers include a "Body language" line measured from the webcam (eye contact, look-aways, reading from notes, blinking, posture, face touching). Mention body language in whatToImprove only when it is a notable problem for that answer, and include one sentence about the candidate's overall body language and eye contact in the overallSummary.`
       : "";
     const feedbackUserPrompt = isIelts
-      ? `You are an IELTS Speaking examiner. Evaluate EACH answer using the 4 official IELTS criteria. Assign REAL, differentiated band scores (1.0–9.0, half bands allowed: 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 8.5, 9.0). DO NOT default all fields to 6.5 — give honest scores that reflect actual response quality. Short, weak, or repetitive answers should score 4.0–5.5. Fluent, well-structured answers may score 7.0–8.5. Compute overallBand per answer as the arithmetic mean of its 4 criteria, rounded to nearest 0.5. Then compute the top-level "overallBand" as the mean of all individual overallBand values, rounded to nearest 0.5.
+      ? `You are an IELTS Speaking examiner. Evaluate EACH answer using the 4 official IELTS criteria. Assign REAL, differentiated band scores (1.0–9.0, half bands allowed: 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 8.5, 9.0). DO NOT default all fields to 6.5 — give honest scores that reflect actual response quality. Compute overallBand per answer as the arithmetic mean of its 4 criteria, rounded to nearest 0.5.
+
+Judge each answer by what its part asks for. Part 1 answers and rounding-off answers are meant to be short: two or three natural sentences are a full answer, and one sentence is fine for rounding-off. Part 2 is a long turn: a strong candidate speaks for close to two minutes and covers the card; under a minute limits Fluency and Coherence. Part 3 needs developed, general answers with reasons, comparisons or speculation, not personal stories. "(no answer)" scores 0–2. The examiner may have stopped a long answer, so an unfinished final sentence is not a fault. Ignore punctuation, capital letters and obvious speech-recognition errors.
+
+Then give "criteriaBands": one WHOLE band (0–9, no halves) per criterion, judged holistically over everything the candidate said, as a real examiner does. These are not averages of the answers: give most weight to the longer Part 2 and Part 3 answers where there are any. Use the public band descriptors:
+- Fluency: 5 = usually keeps going but relies on repetition, self-correction or slow speech; 6 = willing to speak at length but sometimes loses coherence; 7 = speaks at length without noticeable effort, flexible connectives; 8 = fluent with only occasional hesitation.
+- Lexical: 5 = manages topics with limited flexibility; 6 = enough vocabulary to discuss topics at length, meaning clear despite errors; 7 = flexible, some less common and idiomatic items, paraphrases well; 8 = wide, precise and skilful.
+- Grammar: 5 = basic forms fairly accurate, few complex structures; 6 = mix of simple and complex with frequent errors in complex ones; 7 = frequent error-free sentences; 8 = wide range, most sentences error-free.
+- Pronunciation: only a transcript is available, so give a cautious estimate, normally within one band of the other three. Never praise or criticise pronunciation, accent, clarity of speech or intonation in any comment, because you have not heard the candidate.
 
 Return ONLY a valid JSON object (no markdown, no code fences):
 {
@@ -575,11 +645,11 @@ Return ONLY a valid JSON object (no markdown, no code fences):
       "rewrittenExample": "<a high-scoring rewrite of the candidate's own answer>"
     }
   ],
-  "overallBand": <mean of all individual overallBand values, nearest 0.5>,
-  "overallSummary": "<2-3 sentence holistic examiner comment>"
+  "criteriaBands": { "fluencyCoherence": <whole band>, "lexicalResource": <whole band>, "grammaticalRange": <whole band>, "pronunciation": <whole band> },
+  "overallSummary": "<2-3 sentence holistic examiner comment on fluency, vocabulary, grammar and how fully the questions were answered; do not mention pronunciation or clarity of speech>"
 }
 
-The perAnswerFeedback array MUST contain exactly ${numAnswers} object(s), in transcript order. Keep whatWorked and whatToImprove to one sentence each and rewrittenExample under 50 words. Do not include any text outside the JSON.${bodyLanguageNote}`
+The perAnswerFeedback array MUST contain exactly ${numAnswers} object(s), in transcript order. Keep whatWorked and whatToImprove to one sentence each and rewrittenExample under 45 words, spoken naturally and in the length that part calls for. Do not include any text outside the JSON.${bodyLanguageNote}`
       : `Evaluate the interview session transcript above. Return ONLY a valid JSON object matching this schema:
 {
   "perAnswerFeedback": [
@@ -598,33 +668,29 @@ The perAnswerFeedback array MUST contain exactly ${numAnswers} entry/entries, in
 
     const models = await getAvailableModels(apiKey);
     let rawLlmOutput = "";
+    // The end route allows 60s; leave room to save the report afterwards
+    const deadline = Date.now() + 55_000;
 
     for (const model of models) {
+      if (timeLeft(deadline) < 3000) {
+        console.warn("⚠️ [generateFeedbackReport] Ran out of time before trying the remaining models.");
+        break;
+      }
       try {
-        const sendRequest = async (messages: Array<{ role: string; content: string }>) => {
-          const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${apiKey.trim()}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              model,
-              messages,
-              response_format: { type: "json_object" },
-              temperature: 0.3,
-              max_tokens: 4096,
-            }),
+        const sendRequest = (messages: ChatMessage[]) =>
+          groqChat({
+            apiKey,
+            model,
+            messages,
+            label: isIelts ? "feedback-ielts" : "feedback",
+            json: true,
+            temperature: 0.3,
+            extra: reasoningFor(model),
+            // A full IELTS test can run to about twenty answers
+            maxTokens: isIelts ? 6000 : 4096,
+            timeoutMs: 45_000,
+            deadline,
           });
-
-          if (!response.ok) {
-            const errorText = await response.text();
-            throw new Error(`Groq API (${model} status ${response.status}): ${errorText}`);
-          }
-
-          const data = await response.json();
-          return data.choices[0]?.message?.content || "";
-        };
 
         const initialMessages = [
           { role: "system", content: template.feedbackSystemPrompt },
@@ -654,6 +720,7 @@ The perAnswerFeedback array MUST contain exactly ${numAnswers} entry/entries, in
         if (parsed && isCompleteFeedback(parsed, numAnswers, isIelts)) {
           llmFeedbackList = parsed.perAnswerFeedback as any[];
           overallSummary = typeof parsed.overallSummary === "string" ? parsed.overallSummary : "";
+          if (isIelts) ieltsBands = toIeltsBands(parsed.criteriaBands);
           break;
         }
       } catch (err) {
@@ -745,7 +812,13 @@ The perAnswerFeedback array MUST contain exactly ${numAnswers} entry/entries, in
     };
   });
 
-  const computedOverallBand = bandCount > 0 ? Math.round((totalBands / bandCount) * 2) / 2 : undefined;
+  // One band for the whole performance, as in the real test: the mean of the four criteria,
+  // rounded down to a half band. Falls back to the answers' average if the AI left them out.
+  const computedOverallBand = ieltsBands
+    ? Math.floor(((ieltsBands.fluencyCoherence + ieltsBands.lexicalResource + ieltsBands.grammaticalRange + ieltsBands.pronunciation) / 4) * 2) / 2
+    : bandCount > 0
+    ? Math.round((totalBands / bandCount) * 2) / 2
+    : undefined;
 
   const avgEyeContactPercent = eyeContactCount > 0 ? Math.round(totalEyeContact / eyeContactCount) : null;
   let overallMovementScore: "low" | "moderate" | "high" | null = null;
@@ -769,6 +842,7 @@ The perAnswerFeedback array MUST contain exactly ${numAnswers} entry/entries, in
     avgPace,
     overallSummary,
     overallBand: computedOverallBand,
+    ieltsBands,
     avgEyeContactPercent: bodyLanguageReport ? bodyLanguageReport.stats.eyeContactPercent : avgEyeContactPercent,
     overallMovementScore: bodyLanguageReport ? bodyLanguageReport.stats.headMovement : overallMovementScore,
     bodyLanguageReport,
@@ -808,6 +882,20 @@ function toBand(value: unknown): number | undefined {
   return n === undefined ? undefined : Math.round(Math.min(9, Math.max(0, n)) * 2) / 2;
 }
 
+/** The four criterion bands for a whole IELTS test (examiners award whole bands), or null if any is missing. */
+function toIeltsBands(value: any): IIeltsBands | null {
+  const whole = (v: unknown) => {
+    const n = finite(v);
+    return n === undefined ? undefined : Math.round(Math.min(9, Math.max(0, n)));
+  };
+  const fluencyCoherence = whole(value?.fluencyCoherence);
+  const lexicalResource = whole(value?.lexicalResource);
+  const grammaticalRange = whole(value?.grammaticalRange);
+  const pronunciation = whole(value?.pronunciation);
+  if (fluencyCoherence === undefined || lexicalResource === undefined || grammaticalRange === undefined || pronunciation === undefined) return null;
+  return { fluencyCoherence, lexicalResource, grammaticalRange, pronunciation };
+}
+
 /** A 0–100 score (relevance may also come back out of 10; the report handles both). */
 function toScore(value: unknown): number | undefined {
   const n = finite(value);
@@ -840,7 +928,7 @@ function isCompleteFeedback(
   });
 }
 
-function parseFeedbackJson(raw: string): { perAnswerFeedback?: any[]; overallSummary?: string } | null {
+function parseFeedbackJson(raw: string): { perAnswerFeedback?: any[]; overallSummary?: string; criteriaBands?: any } | null {
   try {
     let cleaned = raw.trim();
     cleaned = cleaned.replace(/^```json/i, "").replace(/^```/, "").replace(/```$/, "").trim();
@@ -876,43 +964,32 @@ export async function callLLM(
   const models = await getAvailableModels(cleanKey);
   const errors: string[] = [];
 
+  const deadline = Date.now() + 50_000;
+
   for (const model of models) {
+    if (timeLeft(deadline) < 2000) break;
     try {
-      const response = await fetch(
-        "https://api.groq.com/openai/v1/chat/completions",
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${cleanKey}`,
-            "Content-Type": "application/json",
+      const content = await groqChat({
+        apiKey: cleanKey,
+        model,
+        label: "call-llm",
+        messages: [
+          {
+            role: "system",
+            content:
+              "You are an expert technical interviewer and career coach. IMPORTANT: Output ONLY raw valid JSON. No markdown, no backticks, no explanations outside JSON. Your entire response must be parseable by JSON.parse().",
           },
-          body: JSON.stringify({
-            model,
-            messages: [
-              {
-                role: "system",
-                content:
-                  "You are an expert technical interviewer and career coach. IMPORTANT: Output ONLY raw valid JSON. No markdown, no backticks, no explanations outside JSON. Your entire response must be parseable by JSON.parse().",
-              },
-              {
-                role: "user",
-                content: context ? `${prompt}\n\nCONTEXT:\n${context}` : prompt,
-              },
-            ],
-            temperature: 0.3,
-            max_tokens: 4096,
-          }),
-        }
-      );
-
-      if (response.ok) {
-        const data = await response.json();
-        const content = data.choices[0]?.message?.content || "";
-        return cleanJsonString(content);
-      }
-
-      const errorText = await response.text();
-      errors.push(`[${model} status ${response.status}]: ${errorText}`);
+          {
+            role: "user",
+            content: context ? `${prompt}\n\nCONTEXT:\n${context}` : prompt,
+          },
+        ],
+        temperature: 0.3,
+        maxTokens: 4096,
+        timeoutMs: 25_000,
+        deadline,
+      });
+      return cleanJsonString(content);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       errors.push(`[${model} exception]: ${msg}`);
@@ -930,4 +1007,70 @@ function cleanJsonString(text: string): string {
     cleaned = cleaned.replace(/^```/, "").replace(/```$/, "").trim();
   }
   return cleaned;
+}
+
+export type GuestFeedback = {
+  score: number;
+  /** "band" for IELTS (out of 9), "outOf10" otherwise. */
+  scale: "band" | "outOf10";
+  strengths: string[];
+  fixes: string[];
+};
+
+const GUEST_SYSTEM = {
+  ielts: `You are a friendly IELTS Speaking examiner giving quick practice feedback on ONE Part 1 answer (a speech-recognition transcript, so ignore punctuation and small transcription errors).
+Judge fluency and coherence, vocabulary and grammar from the text. Do not judge pronunciation.
+Return ONLY JSON: {"score": <estimated band 4.0-9.0 in steps of 0.5>, "strengths": [two short sentences], "fixes": [two short, specific sentences, each saying exactly what to do next time]}.
+Speak to the candidate as "you". Keep each sentence under 25 words. If the answer is very short or off-topic, say so in a fix and score accordingly.`,
+  interview: `You are a friendly interview coach giving quick feedback on ONE spoken answer to a common interview question (a speech-recognition transcript, so ignore punctuation and small transcription errors).
+Judge relevance, structure (for stories: situation, action, result), specifics and clarity.
+Return ONLY JSON: {"score": <integer 1-10>, "strengths": [two short sentences], "fixes": [two short, specific sentences, each saying exactly what to do next time]}.
+Speak to the candidate as "you". Keep each sentence under 25 words. If the answer is very short or off-topic, say so in a fix and score accordingly.`,
+};
+
+/** Short feedback on one trial answer. Uses at most a few cheap calls and gives up within ~20s. */
+export async function generateGuestFeedback(
+  kind: "ielts" | "interview",
+  question: string,
+  transcript: string
+): Promise<GuestFeedback | null> {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) return null;
+  const deadline = Date.now() + 20_000;
+  // Only the first few models: a guest answer isn't worth walking the whole list
+  const models = (await getAvailableModels(apiKey)).slice(0, 3);
+
+  for (const model of models) {
+    if (timeLeft(deadline) < 2000) break;
+    try {
+      const content = await groqChat({
+        apiKey,
+        model,
+        label: "guest",
+        json: true,
+        temperature: 0.3,
+        maxTokens: 900,
+        timeoutMs: 12_000,
+        deadline,
+        extra: reasoningFor(model),
+        messages: [
+          { role: "system", content: GUEST_SYSTEM[kind] },
+          { role: "user", content: `QUESTION:\n${question}\n\nANSWER TRANSCRIPT:\n${transcript}` },
+        ],
+      });
+      const parsed = JSON.parse(cleanJsonString(content));
+      const strings = (v: unknown) =>
+        Array.isArray(v) ? v.filter((s): s is string => typeof s === "string" && !!s.trim()).map((s) => s.trim().slice(0, 300)).slice(0, 2) : [];
+      const raw = Number(parsed.score);
+      if (!Number.isFinite(raw)) continue;
+      const score = kind === "ielts" ? Math.min(9, Math.max(1, Math.round(raw * 2) / 2)) : Math.min(10, Math.max(1, Math.round(raw)));
+      const strengths = strings(parsed.strengths);
+      const fixes = strings(parsed.fixes);
+      if (!fixes.length) continue;
+      return { score, scale: kind === "ielts" ? "band" : "outOf10", strengths, fixes };
+    } catch (err) {
+      console.warn(`⚠️ [generateGuestFeedback ${model}]`, err instanceof Error ? err.message : err);
+    }
+  }
+  return null;
 }

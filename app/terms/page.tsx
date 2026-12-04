@@ -2,11 +2,15 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import LegalPage from "@/components/LegalPage";
 
-export const metadata: Metadata = { title: "Terms of Use — Parrot" };
+export const metadata: Metadata = {
+  title: "Terms of Use",
+  description: "The terms for using Parrot's AI interview and IELTS Speaking practice.",
+  alternates: { canonical: "/terms" },
+};
 
 export default function TermsPage() {
   return (
-    <LegalPage title="Terms of Use" updated="November 2, 2026">
+    <LegalPage title="Terms of Use" updated="November 27, 2026">
       <p>By creating an account or using Parrot, you agree to these terms.</p>
 
       <h2>What Parrot is</h2>
@@ -18,9 +22,32 @@ export default function TermsPage() {
 
       <h2>Your account</h2>
       <ul>
-        <li>You need an account to practice. Keep your sign-in details secure.</li>
+        <li>
+          You need an account for full practice sessions; the one-question free try doesn&apos;t need one. Keep your
+          sign-in details secure.
+        </li>
         <li>You must be at least 13 years old to use Parrot.</li>
         <li>You&apos;re responsible for what you upload, such as your résumé.</li>
+      </ul>
+
+      <h2>Sessions and payments</h2>
+      <ul>
+        <li>
+          Each new account gets a small number of free practice sessions. Starting any practice uses one session. See{" "}
+          <Link href="/pricing" className="text-moss underline underline-offset-2">Pricing</Link> for current packs and
+          prices.
+        </li>
+        <li>Session packs are one-time purchases, not subscriptions. Sessions you buy don&apos;t expire.</li>
+        <li>If a practice fails to start, the session is returned to your balance automatically.</li>
+        <li>Sessions can&apos;t be transferred to another account or exchanged for cash.</li>
+        <li>
+          Refunds: if a purchase didn&apos;t work, for example you paid but no sessions were added, contact us within 7
+          days and we&apos;ll add the sessions or refund you. Sessions you&apos;ve already used aren&apos;t refundable.
+        </li>
+        <li>
+          If you pay by bKash or Nagad Send Money, your sessions are added after we&apos;ve matched your transaction ID
+          and amount. A payment we can&apos;t match isn&apos;t credited until it&apos;s sorted out with you.
+        </li>
       </ul>
 
       <h2>Fair use</h2>

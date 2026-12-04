@@ -3,6 +3,7 @@ import dbConnect from "./db";
 import InterviewSession, { IInterviewSession } from "./models/InterviewSession";
 import Answer, { IAnswer } from "./models/Answer";
 import FeedbackReport, { IFeedbackReport } from "./models/FeedbackReport";
+import { overallScore, stickyNotes, type TrendPoint } from "./reportScore";
 
 interface GlobalMemoryStore {
   sessions: Map<string, any>;
@@ -13,7 +14,14 @@ interface GlobalMemoryStore {
 declare global {
   // eslint-disable-next-line no-var
   var memoryStoreCache: GlobalMemoryStore | undefined;
+  // When MongoDB last failed to connect in development (kept across hot reloads)
+  // eslint-disable-next-line no-var
+  var mongoDownSince: number | undefined;
 }
+
+// In development a missing database is retried at most this often. Each failed attempt
+// can take half a minute, and every hot reload used to start a new one.
+const MONGO_RETRY_MS = 10 * 60 * 1000;
 
 const memoryStore: GlobalMemoryStore = global.memoryStoreCache ?? {
   sessions: new Map<string, any>(),
@@ -31,8 +39,13 @@ const memoryReports = memoryStore.reports;
 
 let isMongoAvailable: boolean | null = null;
 
-async function checkMongoConnection(): Promise<boolean> {
+export async function checkMongoConnection(): Promise<boolean> {
   if (isMongoAvailable !== null) return isMongoAvailable;
+  const downSince = global.mongoDownSince;
+  if (process.env.NODE_ENV !== "production" && downSince && Date.now() - downSince < MONGO_RETRY_MS) {
+    isMongoAvailable = false;
+    return false;
+  }
   try {
     await dbConnect();
     isMongoAvailable = true;
@@ -46,6 +59,7 @@ async function checkMongoConnection(): Promise<boolean> {
       throw new Error("The database is unavailable right now. Please try again in a minute.");
     }
     isMongoAvailable = false;
+    global.mongoDownSince = Date.now();
     console.warn(
       "⚠️ [DB] MongoDB not running locally. Using fast in-memory session store."
     );
@@ -169,9 +183,11 @@ export async function createAnswerRecord(data: {
   followUpText?: string | null;
   followUpTranscript?: string | null;
   followUpAudioDuration?: number | null;
+  branch?: string | null;
   eyeContactPercent?: number | null;
   movementScore?: "low" | "moderate" | "high" | null;
   bodyLanguage?: Record<string, unknown> | null;
+  inputMode?: "voice" | "typed";
 }): Promise<any> {
   const useMongo = await checkMongoConnection();
   if (useMongo) {
@@ -274,6 +290,135 @@ export async function getFeedbackReport(sessionId: string): Promise<any> {
   }
 }
 
+/** Turns sharing on (with the given id) or off for a session's report. Returns false if there is no report. */
+export async function setReportShareId(sessionId: string, shareId: string | null): Promise<boolean> {
+  const useMongo = await checkMongoConnection();
+  if (useMongo) {
+    const res = await FeedbackReport.updateOne(
+      { sessionId },
+      shareId ? { $set: { shareId } } : { $unset: { shareId: 1 } }
+    );
+    return res.matchedCount > 0;
+  }
+  const report = memoryReports.get(sessionId);
+  if (!report) return false;
+  if (shareId) report.shareId = shareId;
+  else delete report.shareId;
+  return true;
+}
+
+export type SharedScorecard = {
+  track: string;
+  createdAt: string;
+  overall: number | null;
+  ieltsBands: Record<string, number> | null;
+  parts: number[];
+  keepDoing: string | null;
+  workOnNext: string | null;
+};
+
+/**
+ * The public view of a shared report: scores and one line from each sticky note.
+ * Transcripts, questions, resume and job description are never read here.
+ */
+export async function getSharedScorecard(shareId: string): Promise<SharedScorecard | null> {
+  const useMongo = await checkMongoConnection();
+  let report: any;
+  let session: any;
+  if (useMongo) {
+    report = await FeedbackReport.findOne({ shareId })
+      .select("sessionId overallBand ieltsBands perAnswerFeedback.overallBand perAnswerFeedback.relevanceScore perAnswerFeedback.whatWorked perAnswerFeedback.whatToImprove")
+      .lean();
+    if (report) session = await InterviewSession.findOne({ sessionId: report.sessionId }).select("track createdAt questionDetails.part").lean();
+  } else {
+    report = Array.from(memoryReports.values()).find((r) => r.shareId === shareId);
+    if (report) session = memorySessions.get(report.sessionId);
+  }
+  if (!report || !session) return null;
+  const isIelts = session.track === "ielts-speaking";
+  const notes = stickyNotes(report, isIelts);
+  return {
+    track: session.track || "mock-interview",
+    createdAt: new Date(session.createdAt).toISOString(),
+    overall: overallScore(report, isIelts),
+    ieltsBands: isIelts && report.ieltsBands ? report.ieltsBands : null,
+    parts: isIelts ? partsOf(session.questionDetails) : [],
+    keepDoing: notes.keepDoing[0] ?? null,
+    workOnNext: notes.workOnNext[0] ?? null,
+  };
+}
+
+/** Which IELTS parts a session covers; empty for other tracks and older sessions. */
+function partsOf(details: any): number[] {
+  if (!Array.isArray(details)) return [];
+  return Array.from(new Set(details.map((d) => d?.part).filter((p): p is number => typeof p === "number")));
+}
+
+/** Topics and cue cards from the user's last few IELTS sessions, so new ones feel new. */
+export async function recentIeltsTopicIds(userId: string): Promise<string[]> {
+  const useMongo = await checkMongoConnection();
+  const sessions: any[] = useMongo
+    ? await InterviewSession.find({ userId, track: "ielts-speaking" })
+        .sort({ createdAt: -1 })
+        .limit(6)
+        .select("questionDetails.topicId")
+        .lean()
+    : Array.from(memorySessions.values())
+        .filter((s) => s.userId === userId && s.track === "ielts-speaking")
+        .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))
+        .slice(0, 6);
+  const ids = sessions.flatMap((s) => (Array.isArray(s.questionDetails) ? s.questionDetails.map((d: any) => d?.topicId) : []));
+  return Array.from(new Set(ids.filter((id): id is string => typeof id === "string")));
+}
+
+export interface PracticeProgress {
+  /** Minutes spoken today, rounded. */
+  todayMinutes: number;
+  /** Days in a row with some practice, ending today (or yesterday, if today hasn't started yet). */
+  streak: number;
+  /** Monday to Sunday of this week: whether each day had practice. */
+  week: boolean[];
+}
+
+/**
+ * Speaking time per day from the user's answers. `tzOffsetMinutes` is the browser's
+ * getTimezoneOffset(), so days start at the user's own midnight.
+ */
+export async function practiceProgress(userId: string, tzOffsetMinutes: number): Promise<PracticeProgress> {
+  const useMongo = await checkMongoConnection();
+  const since = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
+  let sessionIds: string[];
+  let answers: any[];
+  if (useMongo) {
+    sessionIds = (await InterviewSession.find({ userId, createdAt: { $gte: since } }).select("sessionId").lean()).map((s: any) => s.sessionId);
+    answers = sessionIds.length
+      ? await Answer.find({ sessionId: { $in: sessionIds } }).select("audioDuration followUpAudioDuration createdAt").lean()
+      : [];
+  } else {
+    sessionIds = Array.from(memorySessions.values()).filter((s) => s.userId === userId).map((s) => s.sessionId);
+    answers = memoryAnswers.filter((a) => sessionIds.includes(a.sessionId));
+  }
+
+  // Day number in the user's time zone
+  const dayOf = (t: number) => Math.floor((t - tzOffsetMinutes * 60_000) / 86_400_000);
+  const seconds = new Map<number, number>();
+  for (const a of answers) {
+    const day = dayOf(new Date(a.createdAt).getTime());
+    seconds.set(day, (seconds.get(day) ?? 0) + (a.audioDuration || 0) + (a.followUpAudioDuration || 0));
+  }
+
+  const today = dayOf(Date.now());
+  let streak = 0;
+  for (let d = seconds.has(today) ? today : today - 1; seconds.has(d); d--) streak++;
+  // Day 0 (1 Jan 1970) was a Thursday, so Monday is 3 days later in the cycle
+  const monday = today - ((today + 3) % 7);
+  return {
+    todayMinutes: Math.round((seconds.get(today) ?? 0) / 60),
+    streak,
+    week: Array.from({ length: 7 }, (_, i) => seconds.has(monday + i)),
+  };
+}
+
 /** The user's sessions, newest first, with just what a history list needs. */
 export async function listSessionsForUser(userId: string): Promise<any[]> {
   const useMongo = await checkMongoConnection();
@@ -282,13 +427,14 @@ export async function listSessionsForUser(userId: string): Promise<any[]> {
     track: s.track,
     status: s.status,
     questionCount: s.questions?.length ?? 0,
+    parts: partsOf(s.questionDetails),
     createdAt: s.createdAt,
   });
   if (useMongo) {
     const sessions = await InterviewSession.find({ userId })
       .sort({ createdAt: -1 })
       .limit(100)
-      .select("sessionId track status questions createdAt")
+      .select("sessionId track status questions questionDetails.part createdAt")
       .lean();
     return sessions.map(fields);
   }
@@ -296,6 +442,50 @@ export async function listSessionsForUser(userId: string): Promise<any[]> {
     .filter((s) => s.userId === userId)
     .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))
     .map(fields);
+}
+
+/**
+ * Headline scores of the user's completed sessions, oldest first, for the progress chart.
+ * Only scores and IELTS criterion bands are read, never transcripts.
+ */
+export async function scoreHistoryForUser(userId: string, limit = 60): Promise<TrendPoint[]> {
+  const useMongo = await checkMongoConnection();
+  let sessions: any[];
+  let reports: any[];
+  if (useMongo) {
+    sessions = await InterviewSession.find({ userId, status: "completed" })
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .select("sessionId track createdAt")
+      .lean();
+    reports = await FeedbackReport.find({ sessionId: { $in: sessions.map((s) => s.sessionId) } })
+      .select("sessionId overallBand ieltsBands perAnswerFeedback.overallBand perAnswerFeedback.relevanceScore")
+      .lean();
+  } else {
+    sessions = Array.from(memorySessions.values())
+      .filter((s) => s.userId === userId && s.status === "completed")
+      .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))
+      .slice(0, limit);
+    reports = sessions.map((s) => memoryReports.get(s.sessionId)).filter(Boolean);
+  }
+
+  const reportBySession = new Map(reports.map((r) => [r.sessionId, r]));
+  const points: TrendPoint[] = [];
+  for (const s of sessions) {
+    const report = reportBySession.get(s.sessionId);
+    if (!report) continue;
+    const isIelts = s.track === "ielts-speaking";
+    const overall = overallScore(report, isIelts);
+    if (overall === null) continue;
+    points.push({
+      sessionId: s.sessionId,
+      track: s.track || "mock-interview",
+      createdAt: new Date(s.createdAt).toISOString(),
+      overall,
+      ...(isIelts && report.ieltsBands ? { ieltsBands: report.ieltsBands } : {}),
+    });
+  }
+  return points.reverse();
 }
 
 /** Permanently removes every session, answer and report that belongs to the user. */

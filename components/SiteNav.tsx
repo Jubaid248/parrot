@@ -2,18 +2,20 @@
 
 import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
-import { friendlyError, requestErrorFrom } from "@/lib/friendlyError";
-import { useRouter, usePathname } from "next/navigation";
+import { usePathname } from "next/navigation";
 import ParrotLogo from "@/components/ParrotLogo";
 import { signIn, signOut, useSession } from "next-auth/react";
+import PracticeProgress from "@/components/PracticeProgress";
+import { useLaunchTrack } from "@/lib/useLaunchTrack";
 
 export default function SiteNav() {
-  const router = useRouter();
   const pathname = usePathname();
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [loadingTrack, setLoadingTrack] = useState<string | null>(null);
-  const [launchError, setLaunchError] = useState("");
+  const { launchTrack: handleLaunchTrack, loadingTrack, launchError } = useLaunchTrack(() => {
+    setDropdownOpen(false);
+    setMobileOpen(false);
+  });
   const dropdownRef = useRef<HTMLDivElement>(null);
   const [accountOpen, setAccountOpen] = useState(false);
   const accountRef = useRef<HTMLDivElement>(null);
@@ -39,49 +41,6 @@ export default function SiteNav() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const handleLaunchTrack = async (
-    track: "ielts-speaking" | "communication-builder" | "debate-practice" | "negotiation-practice"
-  ) => {
-    // Every practice belongs to an account, so ask to sign in first
-    if (!isSignedIn) {
-      setDropdownOpen(false);
-      setMobileOpen(false);
-      signIn("google");
-      return;
-    }
-    setLoadingTrack(track);
-    try {
-      const res = await fetch("/api/interview/start", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ track }),
-      });
-
-      if (!res.ok) throw await requestErrorFrom(res);
-
-      const data = await res.json();
-      localStorage.setItem("currentSessionId", data.sessionId);
-
-      const history = JSON.parse(localStorage.getItem("sessionHistory") || "[]");
-      history.unshift({
-        sessionId: data.sessionId,
-        createdAt: new Date().toISOString(),
-        status: "in_progress",
-        track,
-      });
-      localStorage.setItem("sessionHistory", JSON.stringify(history));
-
-      setDropdownOpen(false);
-      setMobileOpen(false);
-      router.push(`/interview/${data.sessionId}`);
-    } catch (err) {
-      setLaunchError(friendlyError("start-track", err));
-      setTimeout(() => setLaunchError(""), 6000);
-    } finally {
-      setLoadingTrack(null);
-    }
-  };
-
   // The interview studio has its own toolbar; keep the candidate focused
   if (pathname?.startsWith("/interview/")) return null;
 
@@ -97,11 +56,11 @@ export default function SiteNav() {
           </span>
         </Link>
 
-        {/* Center Navigation Links & Dropdown beside Creator */}
-        <nav className="hidden sm:flex items-center gap-4">
+        {/* Center Navigation Links & practice dropdown */}
+        <nav className="hidden md:flex items-center gap-1 lg:gap-3">
           <Link
             href="/"
-            className={`text-xs sm:text-sm font-medium px-3 py-1.5 rounded-full transition-colors ${
+            className={`whitespace-nowrap text-sm font-medium px-3 py-1.5 rounded-full transition-colors ${
               pathname === "/"
                 ? "text-ink bg-cream"
                 : "text-stone-muted hover:text-ink"
@@ -111,21 +70,32 @@ export default function SiteNav() {
           </Link>
 
           <Link
-            href="/creators"
-            className={`text-xs sm:text-sm font-medium px-3 py-1.5 rounded-full transition-colors ${
-              pathname === "/creators"
+            href="/ielts"
+            className={`whitespace-nowrap text-sm font-medium px-3 py-1.5 rounded-full transition-colors ${
+              pathname?.startsWith("/ielts")
                 ? "text-ink bg-cream"
                 : "text-stone-muted hover:text-ink"
             }`}
           >
-            Creator
+            IELTS
           </Link>
 
-          {/* Dropdown Beside Creator */}
+          <Link
+            href="/pricing"
+            className={`whitespace-nowrap text-sm font-medium px-3 py-1.5 rounded-full transition-colors ${
+              pathname?.startsWith("/pricing")
+                ? "text-ink bg-cream"
+                : "text-stone-muted hover:text-ink"
+            }`}
+          >
+            Pricing
+          </Link>
+
+          {/* Quick-start practices dropdown */}
           <div className="relative" ref={dropdownRef}>
             <button
               onClick={() => setDropdownOpen(!dropdownOpen)}
-              className="flex items-center gap-1 text-xs sm:text-sm font-medium px-3 py-1.5 rounded-full text-stone-muted hover:text-ink transition-colors"
+              className="flex items-center gap-1 whitespace-nowrap text-sm font-medium px-3 py-1.5 rounded-full text-stone-muted hover:text-ink transition-colors"
               aria-expanded={dropdownOpen}
             >
               <span>More practice</span>
@@ -141,36 +111,14 @@ export default function SiteNav() {
               </svg>
             </button>
 
-            {/* Dropdown Menu (Only IELTS Speaking and Communication Builder) */}
+            {/* Dropdown Menu: the quick-start practices (IELTS has its own nav link) */}
             {dropdownOpen && (
               <div className="absolute right-0 mt-3 w-64 rounded-2xl p-2 bg-paper border border-line shadow-[0_20px_40px_-20px_rgba(23,34,26,0.35)] z-50 animate-speech-pop">
-                <div className="px-3 py-1.5 text-[11px] font-mono uppercase tracking-wider text-slate-400 font-semibold border-b border-slate-100">
+                <div className="px-3 py-1.5 text-[11px] font-mono uppercase tracking-wider text-stone-muted font-semibold border-b border-line">
                   Choose a practice
                 </div>
 
                 <div className="mt-1 space-y-1">
-                  {/* IELTS Speaking */}
-                  <button
-                    onClick={() => handleLaunchTrack("ielts-speaking")}
-                    disabled={loadingTrack !== null}
-                    className="w-full text-left p-2.5 rounded-xl hover:bg-cream group transition-all flex items-start gap-2.5"
-                  >
-                    <span className="mt-0.5 w-2 h-2 rounded-full bg-moss-light shrink-0" />
-                    <div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-semibold text-ink group-hover:text-moss transition-colors">
-                          IELTS Speaking
-                        </span>
-                        {loadingTrack === "ielts-speaking" && (
-                          <span className="text-[11px] text-moss animate-pulse font-mono">Launching...</span>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-stone-muted font-normal leading-tight mt-0.5">
-                        All three parts, like the real test
-                      </p>
-                    </div>
-                  </button>
-
                   {/* Communication Builder */}
                   <button
                     onClick={() => handleLaunchTrack("communication-builder")}
@@ -244,10 +192,12 @@ export default function SiteNav() {
 
         {/* Right CTA button + mobile menu toggle */}
         <div className="flex items-center gap-2">
+          {/* Today's minutes and the week's streak, refreshed on every page change */}
+          {isSignedIn && <PracticeProgress refreshKey={pathname ?? ""} />}
           {status === "unauthenticated" && (
             <button
               onClick={() => signIn("google")}
-              className="hidden sm:block text-sm font-medium px-3 py-2 rounded-xl text-stone-muted hover:text-ink transition-colors"
+              className="hidden md:block whitespace-nowrap text-sm font-medium px-3 py-2 rounded-xl text-stone-muted hover:text-ink transition-colors"
             >
               Sign in
             </button>
@@ -255,7 +205,7 @@ export default function SiteNav() {
           {isSignedIn && (
             <Link
               href="/account"
-              className={`hidden sm:block text-sm font-medium px-3 py-2 rounded-xl transition-colors ${
+              className={`hidden md:block whitespace-nowrap text-sm font-medium px-3 py-2 rounded-xl transition-colors ${
                 pathname === "/account" ? "text-ink bg-cream" : "text-stone-muted hover:text-ink"
               }`}
             >
@@ -269,7 +219,7 @@ export default function SiteNav() {
             Start practicing
           </Link>
           {isSignedIn && (
-            <div className="relative hidden sm:block" ref={accountRef}>
+            <div className="relative hidden md:block whitespace-nowrap" ref={accountRef}>
               <button
                 onClick={() => setAccountOpen(!accountOpen)}
                 aria-label="Account menu"
@@ -308,7 +258,7 @@ export default function SiteNav() {
           )}
           <button
             onClick={() => setMobileOpen(!mobileOpen)}
-            className="sm:hidden w-11 h-11 flex items-center justify-center rounded-full text-ink hover:bg-cream transition-colors"
+            className="md:hidden w-11 h-11 flex items-center justify-center rounded-full text-ink hover:bg-cream transition-colors"
             aria-label={mobileOpen ? "Close menu" : "Open menu"}
             aria-expanded={mobileOpen}
           >
@@ -331,7 +281,7 @@ export default function SiteNav() {
 
       {/* Mobile Menu */}
       {mobileOpen && (
-        <div className="sm:hidden mt-2 rounded-3xl p-2 bg-paper border border-line shadow-[0_20px_40px_-20px_rgba(23,34,26,0.35)] animate-speech-pop">
+        <div className="md:hidden mt-2 rounded-3xl p-2 bg-paper border border-line shadow-[0_20px_40px_-20px_rgba(23,34,26,0.35)] animate-speech-pop">
           <Link
             href="/"
             className={`block px-4 py-3 rounded-2xl text-sm font-medium hover:bg-cream ${
@@ -341,12 +291,20 @@ export default function SiteNav() {
             Home
           </Link>
           <Link
-            href="/creators"
+            href="/ielts"
             className={`block px-4 py-3 rounded-2xl text-sm font-medium hover:bg-cream ${
-              pathname === "/creators" ? "text-ink font-semibold" : "text-stone-muted"
+              pathname?.startsWith("/ielts") ? "text-ink font-semibold" : "text-stone-muted"
             }`}
           >
-            Creator
+            IELTS Speaking
+          </Link>
+          <Link
+            href="/pricing"
+            className={`block px-4 py-3 rounded-2xl text-sm font-medium hover:bg-cream ${
+              pathname?.startsWith("/pricing") ? "text-ink font-semibold" : "text-stone-muted"
+            }`}
+          >
+            Pricing
           </Link>
           {isSignedIn ? (
             <>
@@ -373,20 +331,9 @@ export default function SiteNav() {
               Sign in
             </button>
           )}
-          <div className="px-4 pt-3 pb-1 text-[11px] font-mono uppercase tracking-wider text-slate-400 font-semibold border-t border-slate-100 mt-1">
+          <div className="px-4 pt-3 pb-1 text-[11px] font-mono uppercase tracking-wider text-stone-muted font-semibold border-t border-line mt-1">
             More practice
           </div>
-          <button
-            onClick={() => handleLaunchTrack("ielts-speaking")}
-            disabled={loadingTrack !== null}
-            className="w-full text-left px-4 py-3 rounded-2xl hover:bg-cream flex items-center gap-2.5"
-          >
-            <span className="mt-0.5 w-2 h-2 rounded-full bg-moss-light shrink-0" />
-            <span className="text-sm font-medium text-ink">IELTS Speaking</span>
-            {loadingTrack === "ielts-speaking" && (
-              <span className="text-[11px] text-moss animate-pulse font-mono">Launching...</span>
-            )}
-          </button>
           <button
             onClick={() => handleLaunchTrack("communication-builder")}
             disabled={loadingTrack !== null}

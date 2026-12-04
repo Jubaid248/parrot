@@ -51,9 +51,11 @@ export async function GET(
             avgPace: report.avgPace,
             overallSummary: report.overallSummary,
             overallBand: report.overallBand,
+            ieltsBands: report.ieltsBands ?? null,
             avgEyeContactPercent: report.avgEyeContactPercent ?? null,
             overallMovementScore: report.overallMovementScore ?? null,
             bodyLanguageReport: report.bodyLanguageReport ?? null,
+            shareId: report.shareId ?? null,
           }
         : null,
     });

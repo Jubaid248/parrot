@@ -5,6 +5,7 @@ import ParrotLogo from "@/components/ParrotLogo";
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useRouter, useParams, useSearchParams } from "next/navigation";
 import AudioRecorder from "@/components/AudioRecorder";
+import TypedAnswer from "@/components/TypedAnswer";
 import FrameworkIntroScreen from "@/components/FrameworkIntroScreen";
 import IeltsIntroScreen from "@/components/IeltsIntroScreen";
 import DebateIntroScreen from "@/components/DebateIntroScreen";
@@ -19,6 +20,14 @@ import InterviewCountdown from "@/components/InterviewCountdown";
 import { useProctorShield, type ProctorViolation } from "@/components/ProctorShield";
 import { useQuestionSpeech } from "@/lib/speech/useQuestionSpeech";
 import { friendlyError, requestErrorFrom, RequestError } from "@/lib/friendlyError";
+import {
+  CUE_CARD_PREP_SECONDS,
+  CUE_CARD_START_LINE,
+  cueCardLine,
+  endLine,
+  greetingFor,
+  turnLimits,
+} from "@/lib/ielts/examiner";
 import type { BodyLanguageMetrics, BodyLanguageAnalyzer } from "@/lib/bodyLanguage/BodyLanguageAnalyzer";
 
 interface FrameworkStepItem {
@@ -51,8 +60,6 @@ const TRACK_TITLES: Record<string, string> = {
   "debate-practice": "Debate practice",
   "negotiation-practice": "Negotiation practice",
 };
-
-const IELTS_PREP_SECONDS = 60;
 
 // Old IELTS sessions have no `kind`; their cue card was always the third question
 function isCueCardTurn(detail: QuestionDetail | undefined, index: number): boolean {
@@ -93,6 +100,8 @@ export default function InterviewPage() {
   // vs "serious" (real interview, fullscreen takeover, mandatory camera, automatic conversation recording)
   const initialModeParam = searchParams.get("mode") === "serious" ? "serious" : "practice";
   const [interviewMode, setInterviewMode] = useState<"practice" | "serious">(initialModeParam);
+  // Typed answers instead of recordings (practice mode, non-IELTS tracks)
+  const [typedMode, setTypedMode] = useState(false);
 
   const [state, setState] = useState<InterviewState>({
     sessionId: "",
@@ -116,6 +125,19 @@ export default function InterviewPage() {
   const [reportError, setReportError] = useState("");
   const [confirmLeave, setConfirmLeave] = useState(false);
   const pendingAnswerRef = useRef<Record<string, unknown> | null>(null);
+  // The report request, started as soon as the last answer is in so it's ready sooner
+  const reportRequestRef = useRef<Promise<Response> | null>(null);
+  const requestReport = useCallback(() => {
+    if (!reportRequestRef.current) {
+      reportRequestRef.current = fetch("/api/interview/end", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId }),
+      });
+    }
+    // Each caller reads its own copy of the response
+    return reportRequestRef.current.then((r) => r.clone());
+  }, [sessionId]);
 
   // --- Camera / Body Language state ---
   const [cameraActive, setCameraActive] = useState(false);
@@ -128,6 +150,15 @@ export default function InterviewPage() {
   const [autoRecordTrigger, setAutoRecordTrigger] = useState(false);
   // IELTS Part 2: one minute of preparation after the cue card is read
   const [prepSecondsLeft, setPrepSecondsLeft] = useState<number | null>(null);
+  // IELTS: a line the examiner says between questions (start speaking, end of the test)
+  const [examinerLine, setExaminerLine] = useState<string | null>(null);
+  // IELTS: the last answer ran out of time, so the examiner steps in with "Thank you"
+  const [cutOff, setCutOff] = useState(false);
+  // IELTS Part 2 notes; they stay in the browser and are never sent
+  const [cueNotes, setCueNotes] = useState("");
+  // IELTS real test: questions are heard, not read, unless the candidate asks for the text
+  const [showQuestionText, setShowQuestionText] = useState(false);
+  const repeatCountRef = useRef(0);
   const isSubmittingRef = useRef(false);
 
   // --- Anti-cheating Proctor Shield (Only active in serious mode during active practice stage) ---
@@ -161,12 +192,20 @@ export default function InterviewPage() {
     spokenWordIndex,
     speak,
     stop,
-  } = useQuestionSpeech();
+    supported: speechSupported,
+    speechFailed,
+  } = useQuestionSpeech({ preferBritish: state.track === "ielts-speaking" });
 
   const lastSpokenKeyRef = useRef<string>("");
 
   const isCommBuilder = state.track === "communication-builder";
   const isIeltsSpeaking = state.track === "ielts-speaking";
+  // Old IELTS sessions have no stored parts and always cover all three
+  const storedParts = Array.from(
+    new Set((state.questionDetails ?? []).map((d) => d.part).filter((p): p is number => typeof p === "number"))
+  );
+  const ieltsParts = storedParts.length > 0 ? storedParts : [1, 2, 3];
+  const ieltsEndLine = endLine(ieltsParts);
   const isDebate = state.track === "debate-practice";
   const isNegotiation = state.track === "negotiation-practice";
   const isScriptedTrack = isCommBuilder || isIeltsSpeaking || isDebate || isNegotiation;
@@ -174,40 +213,29 @@ export default function InterviewPage() {
   const isCueCard =
     isIeltsSpeaking && !state.isFollowUp && isCueCardTurn(currentQuestionDetail, state.currentQuestionIndex);
 
+  // What Tota says before the question: a greeting, a transition, or "Thank you" after stopping a long answer
+  const spokenLead = (() => {
+    const prefix = state.isFollowUp
+      ? ""
+      : (currentQuestionDetail?.spokenPrefix ?? "").replace("{greeting}", greetingFor(new Date().getHours()));
+    if (!cutOff || state.isFollowUp || /^thank you/i.test(prefix)) return prefix;
+    return `Thank you. ${prefix}`.trim();
+  })();
+
   // Helper to formulate spoken text for Parrot: the scripted line (examiner transition,
   // scene, debate motion) followed by the question itself
   const getSpokenTextForCurrentQuestion = useCallback(() => {
     if (!state.currentQuestion) return "";
-    if (state.isFollowUp) return state.currentQuestion;
-
-    const detail = state.questionDetails?.[state.currentQuestionIndex];
-    const prefix = detail?.spokenPrefix ? `${detail.spokenPrefix} ` : "";
-
-    if (isIeltsSpeaking && isCueCardTurn(detail, state.currentQuestionIndex)) {
-      const lines = state.currentQuestion.split("\n");
-      const mainPrompt = lines[0] || state.currentQuestion;
-      const bullets: string[] =
-        detail?.bulletPoints && detail.bulletPoints.length > 0
-          ? detail.bulletPoints
-          : lines.filter((l: string) => l.startsWith("•")).map((l: string) => l.replace(/^•\s*/, ""));
-      const youShouldSay = bullets.length > 0 ? ` You should say: ${bullets.join(", ")}.` : "";
-      return `${prefix}${mainPrompt}${youShouldSay} Your one minute of preparation time starts now.`;
-    }
-
-    return `${prefix}${state.currentQuestion}`;
-  }, [
-    state.currentQuestion,
-    state.currentQuestionIndex,
-    state.questionDetails,
-    state.isFollowUp,
-    isIeltsSpeaking,
-  ]);
+    // The examiner reads out the topic and hands over the card; the points are for the candidate to read
+    const line = isCueCard ? cueCardLine(state.currentQuestion.split("\n")[0]) : state.currentQuestion;
+    return spokenLead ? `${spokenLead} ${line}` : line;
+  }, [state.currentQuestion, isCueCard, spokenLead]);
 
   // Runs once Tota finishes speaking: start the cue card prep timer, or auto-record in serious mode
   const handleSpeechFinished = useCallback(
     (cueCard: boolean) => {
       if (cueCard) {
-        setPrepSecondsLeft(IELTS_PREP_SECONDS);
+        setPrepSecondsLeft(CUE_CARD_PREP_SECONDS);
         return;
       }
       if (interviewMode === "serious") {
@@ -217,17 +245,38 @@ export default function InterviewPage() {
     [interviewMode]
   );
 
-  // Count down the cue card prep minute; in serious mode recording starts when it ends
+  // Count down the cue card prep minute, then the examiner asks the candidate to start;
+  // in serious mode recording starts as soon as that's been said
   useEffect(() => {
     if (prepSecondsLeft === null) return;
     if (prepSecondsLeft <= 0) {
       setPrepSecondsLeft(null);
-      if (interviewMode === "serious") setAutoRecordTrigger(true);
+      setExaminerLine(CUE_CARD_START_LINE);
+      speak(CUE_CARD_START_LINE, false, () => handleSpeechFinished(false));
       return;
     }
     const id = setTimeout(() => setPrepSecondsLeft((s) => (s === null ? null : s - 1)), 1000);
     return () => clearTimeout(id);
-  }, [prepSecondsLeft, interviewMode]);
+  }, [prepSecondsLeft, speak, handleSpeechFinished]);
+
+  // Asks the current question again, on its own, when the candidate didn't catch it
+  const repeatQuestion = useCallback((force: boolean) => {
+    setAutoRecordTrigger(false);
+    setExaminerLine(state.currentQuestion);
+    speak(state.currentQuestion, force, () => handleSpeechFinished(false));
+  }, [speak, state.currentQuestion, handleSpeechFinished]);
+  const repeatQuestionRef = useRef(repeatQuestion);
+  repeatQuestionRef.current = repeatQuestion;
+
+  // The examiner closes the test out loud
+  const closingSaidRef = useRef(false);
+  const sayClosing = useCallback(() => {
+    if (closingSaidRef.current) return;
+    closingSaidRef.current = true;
+    speak(ieltsEndLine, false);
+  }, [speak, ieltsEndLine]);
+  const sayClosingRef = useRef(sayClosing);
+  sayClosingRef.current = sayClosing;
 
   // Replay speech on demand
   const handleSpeakCurrent = useCallback(() => {
@@ -236,6 +285,7 @@ export default function InterviewPage() {
       // In serious mode, replaying prompt should pause auto-record and re-trigger on finish
       setAutoRecordTrigger(false);
       setPrepSecondsLeft(null);
+      setExaminerLine(null);
       speak(textToSpeak, true, () => handleSpeechFinished(isCueCard));
     }
   }, [getSpokenTextForCurrentQuestion, speak, handleSpeechFinished, isCueCard]);
@@ -325,6 +375,9 @@ export default function InterviewPage() {
       if (textToSpeak) {
         setAutoRecordTrigger(false);
         setPrepSecondsLeft(null);
+        setExaminerLine(null);
+        repeatCountRef.current = 0;
+        if (isCueCard) setCueNotes("");
         speak(textToSpeak, false, () => handleSpeechFinished(isCueCard));
       }
     }
@@ -393,8 +446,9 @@ export default function InterviewPage() {
 
   // Starting interview after system check & mode choice
   const handleProceedFromSystemCheck = useCallback(
-    async (chosenMode: "practice" | "serious") => {
+    async (chosenMode: "practice" | "serious", typed: boolean = false) => {
       setInterviewMode(chosenMode);
+      setTypedMode(typed && chosenMode === "practice");
 
       if (chosenMode === "serious") {
         // Enforce true fullscreen takeover in serious mode
@@ -436,7 +490,11 @@ export default function InterviewPage() {
         const data = await res.json();
         pendingAnswerRef.current = null;
 
-        if (data.isComplete) {
+        if (data.repeat) {
+          repeatCountRef.current += 1;
+          setState((prev) => ({ ...prev, isProcessing: false }));
+          setTimeout(() => repeatQuestionRef.current(false), 250);
+        } else if (data.isComplete) {
           setState((prev) => ({
             ...prev,
             isComplete: true,
@@ -444,7 +502,11 @@ export default function InterviewPage() {
             isProcessing: false,
           }));
           setSessionStage("report");
+          if (payload.isIelts) sayClosingRef.current();
+          // Tota starts writing the report while the closing screen is up
+          requestReport().catch(() => {});
         } else if (data.followUpQuestion) {
+          setCutOff(false);
           setState((prev) => ({
             ...prev,
             currentQuestion: data.followUpQuestion,
@@ -454,6 +516,7 @@ export default function InterviewPage() {
           }));
           setSessionStage("practice");
         } else if (data.nextQuestion) {
+          setCutOff(payload.isIelts === true && payload.timedOut === true);
           setState((prev) => ({
             ...prev,
             currentQuestionIndex: data.questionIndex,
@@ -479,12 +542,12 @@ export default function InterviewPage() {
         isSubmittingRef.current = false;
       }
     },
-    []
+    [requestReport]
   );
 
   // Submitting recording answer
   const handleRecordingComplete = useCallback(
-    async (audioBase64: string, duration: number, liveText?: string) => {
+    async (audioBase64: string, duration: number, liveText?: string, timedOut?: boolean) => {
       // Prevent duplicate submissions or submitting during existing processing
       if (isSubmittingRef.current || state.isProcessing || state.isComplete) {
         console.warn("[Interview] Blocked duplicate or premature submission");
@@ -509,6 +572,9 @@ export default function InterviewPage() {
 
       await sendAnswer({
         sessionId,
+        isIelts: isIeltsSpeaking,
+        timedOut: timedOut === true,
+        repeatCount: repeatCountRef.current,
         audioBase64,
         audioDuration: duration,
         questionIndex: state.currentQuestionIndex,
@@ -519,7 +585,25 @@ export default function InterviewPage() {
         bodyLanguage: blMetrics?.details ?? null,
       });
     },
-    [sessionId, state.currentQuestionIndex, state.isFollowUp, state.isProcessing, state.isComplete, stop, cameraActive, sendAnswer]
+    [sessionId, state.currentQuestionIndex, state.isFollowUp, state.isProcessing, state.isComplete, stop, cameraActive, sendAnswer, isIeltsSpeaking]
+  );
+
+  // Typed-answer mode: same flow as a recording, with the text in place of a transcript
+  const handleTypedSubmit = useCallback(
+    async (text: string) => {
+      if (isSubmittingRef.current || state.isProcessing || state.isComplete) return;
+      stop();
+      await sendAnswer({
+        sessionId,
+        isIelts: false,
+        inputMode: "typed",
+        liveText: text,
+        audioDuration: 0,
+        questionIndex: state.currentQuestionIndex,
+        isFollowUp: state.isFollowUp,
+      });
+    },
+    [sessionId, state.currentQuestionIndex, state.isFollowUp, state.isProcessing, state.isComplete, stop, sendAnswer]
   );
 
   const retryAnswer = useCallback(() => {
@@ -539,12 +623,11 @@ export default function InterviewPage() {
     setGeneratingReport(true);
     setReportError("");
     try {
-      const res = await fetch("/api/interview/end", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId }),
-      });
-      if (!res.ok) throw await requestErrorFrom(res);
+      const res = await requestReport();
+      if (!res.ok) {
+        reportRequestRef.current = null;
+        throw await requestErrorFrom(res);
+      }
 
       const history = JSON.parse(
         localStorage.getItem("sessionHistory") || "[]"
@@ -563,6 +646,24 @@ export default function InterviewPage() {
       setGeneratingReport(false);
     }
   };
+
+  // Where Leave goes: IELTS back to its picker, everything else home
+  const leaveTo = isIeltsSpeaking ? "/ielts" : "/";
+  useEffect(() => {
+    router.prefetch(leaveTo);
+    router.prefetch(`/report/${sessionId}`);
+  }, [router, leaveTo, sessionId]);
+
+  // Leaves straight away: voice, microphone and camera are stopped first
+  const leaveNow = useCallback(() => {
+    stop();
+    analyzerRef.current?.stop();
+    analyzerRef.current = null;
+    if (typeof document !== "undefined" && document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    }
+    router.push(leaveTo);
+  }, [stop, router, leaveTo]);
 
   // Loading state
   if (loading) {
@@ -694,6 +795,7 @@ export default function InterviewPage() {
       return (
         <div className="max-w-4xl mx-auto py-8 px-4">
           <IeltsIntroScreen
+            parts={ieltsParts}
             onStartPractice={() => {
               setSessionStage("practice");
               setState((prev) => ({ ...prev, currentQuestionIndex: 0 }));
@@ -720,11 +822,11 @@ export default function InterviewPage() {
 
           <div className="space-y-2">
             <span className="text-[11px] font-mono uppercase tracking-widest text-moss font-bold bg-moss-light/10 px-3 py-1 rounded-full border border-moss-light/20">
-              {interviewMode === "serious" ? "Real interview complete" : "Practice complete"}
+              {interviewMode === "serious" ? (isIeltsSpeaking ? "Real test complete" : "Real interview complete") : "Practice complete"}
             </span>
             <h2 className="font-serif font-normal text-4xl text-ink">
               {isIeltsSpeaking
-                ? "That is the end of the speaking test."
+                ? ieltsEndLine.replace(/^Thank you\. /, "")
                 : isDebate
                 ? "Debate complete!"
                 : isNegotiation
@@ -733,7 +835,7 @@ export default function InterviewPage() {
             </h2>
             <p className="text-stone-muted text-sm max-w-md mx-auto">
               {isIeltsSpeaking
-                ? "All three parts are recorded. Get your report to see your estimated band score for each of the four criteria."
+                ? `${ieltsParts.length === 1 ? `Part ${ieltsParts[0]} is` : "All three parts are"} recorded. Get your report to see your estimated band for each of the four criteria.`
                 : isDebate
                 ? "All three rounds are recorded. Get your report to see how persuasive you were, and whether you won."
                 : isNegotiation
@@ -749,7 +851,7 @@ export default function InterviewPage() {
             <div className="px-4 py-2 rounded-2xl bg-cream/60 border border-line text-xs font-mono">
               <span className="text-stone-muted">Mode: </span>
               <span className={`font-bold ${interviewMode === "serious" ? "text-beak-deep" : "text-moss"}`}>
-                {interviewMode === "serious" ? "Real interview" : "Practice"}
+                {interviewMode === "serious" ? (isIeltsSpeaking ? "Real test" : "Real interview") : "Practice"}
               </span>
             </div>
             {interviewMode === "serious" && (
@@ -761,7 +863,7 @@ export default function InterviewPage() {
               </div>
             )}
             <div className="px-4 py-2 rounded-2xl bg-cream/60 border border-line text-xs font-mono">
-              <span className="text-stone-muted">Interviewer: </span>
+              <span className="text-stone-muted">{isIeltsSpeaking ? "Examiner: " : "Interviewer: "}</span>
               <span className="text-moss font-bold">Tota</span>
             </div>
           </div>
@@ -806,6 +908,8 @@ export default function InterviewPage() {
     );
   }
 
+  const isSerious = interviewMode === "serious";
+
   // Format cue card bullets if in IELTS Part 2
   const isIeltsPart2 = isCueCard;
   const ieltsPart2Bullets = (() => {
@@ -818,6 +922,7 @@ export default function InterviewPage() {
   })();
 
   const turnLabel = (() => {
+    if (isIeltsSpeaking && currentQuestionDetail?.part) return `IELTS Speaking • Part ${currentQuestionDetail.part}`;
     if (state.isFollowUp) {
       const style = currentQuestionDetail?.followUpStyle;
       return `⚡ ${(style && FOLLOW_UP_LABELS[style]) || "Follow-up question"}`;
@@ -836,8 +941,6 @@ export default function InterviewPage() {
 
   const formatPrep = (secs: number) => `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
 
-  const isSerious = interviewMode === "serious";
-
   // Turn label and badges, shown above the question on the stage
   const QuestionLabel = (
         <div className="flex flex-wrap items-center justify-center gap-2">
@@ -853,7 +956,7 @@ export default function InterviewPage() {
 
           {isIeltsPart2 && (
             <span className="text-[11px] font-mono text-tealbird-deep bg-tealbird/10 px-2 py-0.5 rounded border border-tealbird/20">
-              Cue Card (1–2 min)
+              Talk for 1–2 minutes
             </span>
           )}
 
@@ -925,8 +1028,14 @@ export default function InterviewPage() {
   ) : null;
 
   // What Tota says before the question (a greeting) is spoken too, so it streams into the bubble first
-  const stageLead = !state.isFollowUp ? currentQuestionDetail?.spokenPrefix : undefined;
-  const stageQuestion = isIeltsPart2 ? state.currentQuestion.split("\n")[0] : state.currentQuestion;
+  const stageLead = examinerLine ? undefined : spokenLead || undefined;
+  const stageQuestion =
+    examinerLine ?? (isIeltsPart2 ? cueCardLine(state.currentQuestion.split("\n")[0]) : state.currentQuestion);
+
+  // In a real test Parts 1 and 3 are heard, not read. Without the voice there'd be nothing to go on.
+  const questionsByEar = isIeltsSpeaking && isSerious && audioEnabled && speechSupported && !speechFailed && !isIeltsPart2;
+  const limits = isIeltsSpeaking ? turnLimits(isCueCard ? "cue-card" : currentQuestionDetail?.kind, state.isFollowUp) : null;
+  const ieltsPart = currentQuestionDetail?.part;
 
   // Extras under the speech bubble (cue card bullets, framework hint)
   const hasStageExtras =
@@ -934,24 +1043,32 @@ export default function InterviewPage() {
     ((isCommBuilder || isDebate || isNegotiation) && !!currentQuestionDetail?.frameworkSteps && !state.isFollowUp);
   const StageExtras = hasStageExtras ? (
     <div className="space-y-4">
-      {/* IELTS Part 2 Bullet Points */}
-      {isIeltsPart2 && ieltsPart2Bullets.length > 0 && (
-        <div className="mx-auto max-w-xl space-y-2 pt-3 border-t border-tealbird/20 text-left">
-          <p className="text-[11px] font-semibold text-tealbird-deep uppercase tracking-widest">
-            You should say:
-          </p>
-          <div className="grid grid-cols-1 gap-2">
-            {ieltsPart2Bullets.map((bp: string, i: number) => (
-              <div
-                key={i}
-                className="flex items-start gap-2.5 p-2.5 rounded-xl bg-paper/70 border border-line text-xs text-ink"
-              >
-                <span className="w-5 h-5 rounded bg-tealbird/20 text-tealbird-deep text-[11px] font-bold flex items-center justify-center shrink-0">
-                  {i + 1}
-                </span>
-                <span className="leading-snug">{bp}</span>
-              </div>
-            ))}
+      {/* IELTS Part 2: the task card, with room for notes beside it */}
+      {isIeltsPart2 && (
+        <div className="mx-auto grid max-w-3xl grid-cols-1 gap-4 text-left md:grid-cols-[1.2fr_1fr]">
+          <div className="rounded-xl border-2 border-ink/80 bg-white px-5 py-4 text-ink">
+            <p className="text-base font-semibold leading-snug">{state.currentQuestion.split("\n")[0]}</p>
+            <p className="mt-3 text-sm">You should say:</p>
+            <ul className="mt-1.5 space-y-1 pl-6 text-[15px] leading-snug">
+              {ieltsPart2Bullets.slice(0, -1).map((bp: string) => (
+                <li key={bp} className="list-disc">{bp}</li>
+              ))}
+            </ul>
+            <p className="mt-1.5 text-[15px] leading-snug">{ieltsPart2Bullets[ieltsPart2Bullets.length - 1]}.</p>
+          </div>
+          <div className="flex flex-col">
+            <label htmlFor="cue-notes" className="text-sm font-medium text-ink">
+              Your notes
+            </label>
+            <textarea
+              id="cue-notes"
+              value={cueNotes}
+              onChange={(e) => setCueNotes(e.target.value)}
+              spellCheck={false}
+              placeholder="A few key words for each point"
+              className="mt-1.5 min-h-[8rem] flex-1 select-text resize-none rounded-xl border border-line bg-[#FFFDF2] px-3 py-2.5 text-sm leading-relaxed text-ink placeholder:text-stone-soft focus:border-tealbird focus:outline-none"
+            />
+            <p className="mt-1 text-xs text-stone-muted">Only you see these. They aren&apos;t saved or marked.</p>
           </div>
         </div>
       )}
@@ -1044,16 +1161,30 @@ export default function InterviewPage() {
                 onClick={discardFailedAnswer}
                 className="px-4 py-2 rounded-xl bg-white hover:bg-cream border border-line text-ink text-sm font-semibold transition-colors"
               >
-                Record a new answer
+                {typedMode ? "Edit my answer" : "Record a new answer"}
               </button>
             </div>
           </div>
         )}
 
+        {typedMode ? (
+          <TypedAnswer
+            key={`${state.currentQuestionIndex}-${state.isFollowUp ? "f" : "m"}`}
+            onSubmit={handleTypedSubmit}
+            disabled={state.isProcessing}
+            isFollowUp={state.isFollowUp}
+          />
+        ) : (
         <AudioRecorder
           mode={interviewMode}
           autoStart={autoRecordTrigger}
           disabled={isSpeaking || state.isProcessing}
+          partnerSpeaking={isSpeaking}
+          // Practice goes at your own pace, except the long turn, which always stops at two minutes
+          maxSeconds={limits && (isSerious || isCueCard) ? limits.maxSeconds : undefined}
+          silenceMs={limits?.silenceMs}
+          noSpeechSeconds={limits?.noSpeechSeconds}
+          showLiveTranscript={!(isIeltsSpeaking && isSerious)}
           onRecordingComplete={handleRecordingComplete}
           onStartRecording={stop}
           onRecordingStateChange={(recording) => {
@@ -1064,6 +1195,7 @@ export default function InterviewPage() {
             }
           }}
         />
+        )}
       </div>
     </div>
   );
@@ -1091,7 +1223,7 @@ export default function InterviewPage() {
           </button>
           <button
             type="button"
-            onClick={() => router.push("/")}
+            onClick={leaveNow}
             className="w-full py-3 rounded-xl bg-white hover:bg-cream border border-line text-ink font-semibold transition-colors"
           >
             Leave
@@ -1148,27 +1280,48 @@ export default function InterviewPage() {
         isListening={isCurrentlyRecording}
         isProcessing={state.isProcessing}
         label={QuestionLabel}
+        hideText={questionsByEar && !showQuestionText}
+        idleHint={prepSecondsLeft !== null ? "Use this minute to prepare." : undefined}
         controls={
-          <QuestionAudioControl
-            audioEnabled={audioEnabled}
-            onToggleAudio={setAudioEnabled}
-            isSpeaking={isSpeaking}
-            onSpeak={handleSpeakCurrent}
-            onStop={stop}
-          />
+          <>
+            {questionsByEar && (
+              <button
+                type="button"
+                onClick={() => setShowQuestionText((v) => !v)}
+                aria-pressed={showQuestionText}
+                className="rounded-xl border border-line bg-cream px-3 py-1.5 text-xs font-semibold text-ink/80 transition-colors hover:bg-line"
+              >
+                {showQuestionText ? "Hide text" : "Show text"}
+              </button>
+            )}
+            {/* Once the card is handed over, the examiner doesn't read it out again */}
+            {!(isIeltsPart2 && isSerious) && (
+              <QuestionAudioControl
+                audioEnabled={audioEnabled}
+                onToggleAudio={setAudioEnabled}
+                isSpeaking={isSpeaking}
+                onSpeak={isIeltsSpeaking && !isIeltsPart2 ? () => repeatQuestion(true) : handleSpeakCurrent}
+                onStop={stop}
+              />
+            )}
+          </>
         }
       >
         {StageExtras}
       </InterviewStage>
 
-      <div className="grid grid-cols-1 gap-5 md:grid-cols-5">
-        {RecorderHubContent}
-        <div className="md:col-span-2">
-          {cameraActive ? <CameraPreview analyzerRef={analyzerRef} isRecording={isCurrentlyRecording} /> : SelfViewPlaceholder}
+      {isIeltsSpeaking ? (
+        <div className="mx-auto w-full max-w-2xl">{RecorderHubContent}</div>
+      ) : (
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-5">
+          {RecorderHubContent}
+          <div className="md:col-span-2">
+            {cameraActive ? <CameraPreview analyzerRef={analyzerRef} isRecording={isCurrentlyRecording} /> : SelfViewPlaceholder}
+          </div>
         </div>
-      </div>
+      )}
 
-      {state.lastTranscript && (
+      {state.lastTranscript && !(isIeltsSpeaking && isSerious) && (
         <details className="group rounded-2xl border border-line bg-paper/70 px-4 py-3">
           <summary className="cursor-pointer list-none text-sm text-stone-muted hover:text-ink">
             <span className="group-open:hidden">Show your last answer</span>
@@ -1194,7 +1347,7 @@ export default function InterviewPage() {
                 stop();
                 // Once they've answered something, offer the report instead of losing it
                 if (state.currentQuestionIndex > 0 || state.isFollowUp) setConfirmLeave(true);
-                else router.push("/");
+                else leaveNow();
               }}
               className="shrink-0 rounded-xl border border-line bg-white px-3 py-2 text-sm text-ink transition-colors hover:bg-cream"
             >
@@ -1209,7 +1362,9 @@ export default function InterviewPage() {
                   <span className="rounded-full border border-moss-light/30 bg-moss-light/15 px-2 py-0.5 text-[11px] font-medium text-moss">Practice</span>
                 </span>
                 <span className="text-stone-muted">
-                  Question {Math.min(state.currentQuestionIndex + 1, state.totalQuestions)} of {state.totalQuestions}
+                  {isIeltsSpeaking && ieltsPart
+                    ? `Part ${ieltsPart}`
+                    : `Question ${Math.min(state.currentQuestionIndex + 1, state.totalQuestions)} of ${state.totalQuestions}`}
                 </span>
               </div>
               <div className="h-1.5 overflow-hidden rounded-full bg-line" role="progressbar" aria-valuenow={progressPercent} aria-valuemin={0} aria-valuemax={100}>
@@ -1218,6 +1373,7 @@ export default function InterviewPage() {
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
+              {!isIeltsSpeaking && (
               <button
                 onClick={cameraActive ? handleDisableCamera : handleRequestCamera}
                 className={`rounded-xl border px-3 py-2 text-sm transition-colors ${
@@ -1228,6 +1384,7 @@ export default function InterviewPage() {
               >
                 {cameraActive ? "Camera on" : "Camera off"}
               </button>
+              )}
               <button
                 onClick={() => setAudioEnabled(!audioEnabled)}
                 className={`rounded-xl border px-3 py-2 text-sm transition-colors ${
@@ -1271,14 +1428,9 @@ export default function InterviewPage() {
         onRequestFullscreen={proctor.requestFullscreen}
         audioEnabled={audioEnabled}
         onToggleAudio={setAudioEnabled}
-        onExit={() => {
-          stop();
-          if (typeof document !== "undefined" && document.fullscreenElement) {
-            document.exitFullscreen().catch(() => {});
-          }
-          router.push("/");
-        }}
+        onExit={leaveNow}
         trackName={state.track}
+        stepLabel={isIeltsSpeaking && ieltsPart ? `Part ${ieltsPart}${ieltsParts.length > 1 ? " of 3" : ""}` : undefined}
       />
 
       <main className="flex-1 overflow-y-auto">{StudioBody}</main>

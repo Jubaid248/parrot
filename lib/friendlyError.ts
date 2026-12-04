@@ -74,8 +74,15 @@ export function friendlyError(context: ErrorContext, err: unknown): string {
 
   if (status === 404 && NOT_FOUND[context]) return NOT_FOUND[context] as string;
   if (status === 401) return "Your sign-in has expired. Sign in again to continue.";
+  if (status === 402) return "You've used all your practice sessions. Get more on the pricing page.";
   if (status === 423 && context === "answer") {
     return "Your last answer is still being processed. Wait a moment, then send again.";
+  }
+  if (status === 413 && context === "answer") {
+    return "That recording is too long to send. Keep answers under about 4 minutes, then record again.";
+  }
+  if (status === 503 && context === "answer") {
+    return "Tota is busy right now. Your recording is still here, so send it again in a moment.";
   }
   // The rate limiter's message already says how long to wait
   if (status === 429) return raw || "You've reached the practice limit for now. Try again later.";

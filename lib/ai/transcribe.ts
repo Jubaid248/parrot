@@ -32,6 +32,8 @@ export async function transcribeAudio(
           "Content-Type": "audio/webm",
         },
         body: audioBuffer,
+        // A 4-minute answer transcribes in a few seconds; past this Deepgram is struggling
+        signal: AbortSignal.timeout(30_000),
       }
     );
 
