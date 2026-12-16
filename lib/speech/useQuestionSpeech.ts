@@ -43,6 +43,32 @@ export function formatTextForSpeech(rawText: string): string {
   return cleaned;
 }
 
+/**
+ * Splits a line into sentences of a comfortable length for speech synthesis. Long
+ * sentences are split again at commas, so no piece runs much past 200 characters.
+ */
+export function splitForSpeech(text: string, max = 200): string[] {
+  const sentences = text.match(/[^.!?]+(?:[.!?]+["')\]]*|$)/g)?.map((t) => t.trim()).filter(Boolean) ?? [text];
+  const chunks: string[] = [];
+  for (const sentence of sentences) {
+    if (sentence.length <= max) {
+      chunks.push(sentence);
+      continue;
+    }
+    let current = "";
+    for (const part of sentence.split(/(?<=[,;:])\s+/)) {
+      if (current && (current + " " + part).length > max) {
+        chunks.push(current);
+        current = part;
+      } else {
+        current = current ? `${current} ${part}` : part;
+      }
+    }
+    if (current) chunks.push(current);
+  }
+  return chunks;
+}
+
 export function useQuestionSpeech({ preferBritish = false }: { preferBritish?: boolean } = {}) {
   const [audioEnabled, setAudioEnabledState] = useState<boolean>(true);
   const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
@@ -52,6 +78,8 @@ export function useQuestionSpeech({ preferBritish = false }: { preferBritish?: b
   const [spokenWordIndex, setSpokenWordIndex] = useState<number>(-1);
 
   const selectedVoiceRef = useRef<SpeechSynthesisVoice | null>(null);
+  // A voice that runs on the device, used when an online voice fails or stalls
+  const localVoiceRef = useRef<SpeechSynthesisVoice | null>(null);
   const keepAliveTimerRef = useRef<NodeJS.Timeout | null>(null);
   const currentUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const fallbackTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -120,6 +148,9 @@ export function useQuestionSpeech({ preferBritish = false }: { preferBritish?: b
 
       selectedVoiceRef.current =
         (preferBritish && britishVoice) || naturalVoice || englishVoices[0] || voices[0] || null;
+      const localEnglish = englishVoices.filter((v) => v.localService);
+      localVoiceRef.current =
+        (preferBritish && localEnglish.find((v) => /^en[-_]GB/i.test(v.lang))) || localEnglish[0] || null;
     };
 
     findVoice();
@@ -142,7 +173,7 @@ export function useQuestionSpeech({ preferBritish = false }: { preferBritish?: b
   // Each speak() call gets a number; events from an older, cancelled sentence are ignored
   const speakSeqRef = useRef(0);
   const startTimerRef = useRef<NodeJS.Timeout | null>(null);
-  // True when the browser didn't say the last sentence, so the page can show the words instead
+  // True when the browser didn't say the last line, so the page can show the words instead
   const [speechFailed, setSpeechFailed] = useState(false);
 
   // Uses only refs, so it never changes
@@ -168,6 +199,14 @@ export function useQuestionSpeech({ preferBritish = false }: { preferBritish?: b
     setIsSpeaking(false);
   }, [clearTimers]);
 
+  /**
+   * Says a line out loud, one sentence at a time. Browser voices, Chrome's online ones above
+   * all, can drop a sentence, stop halfway through a long one without saying so, or refuse
+   * to start. Each sentence is watched: one that doesn't start is tried again (on a voice
+   * that runs on the device if the online one failed), and one that stalls is skipped, so
+   * Tota never sits silent. If nothing can be said, speechFailed tells the page to show the
+   * words instead.
+   */
   const speak = useCallback(
     (rawText: string, force: boolean = false, onEnd?: () => void) => {
       if (typeof window === "undefined" || !("speechSynthesis" in window)) {
@@ -199,48 +238,73 @@ export function useQuestionSpeech({ preferBritish = false }: { preferBritish?: b
       setSpeechFailed(false);
 
       let hasFinished = false;
+      let anySpoken = false;
       const finishSpeech = () => {
         if (hasFinished || !isCurrent()) return;
         hasFinished = true;
         clearTimers();
         setIsSpeaking(false);
+        // Nothing at all came out: let the page show the words
+        if (!anySpoken) setSpeechFailed(true);
         onEnd?.();
       };
 
-      const voice = selectedVoiceRef.current;
-      // Chrome's online Google voices stop after about 15 seconds unless nudged; other voices
-      // can go silent when paused and resumed, so only those get the nudge
-      const needsKeepAlive = !!voice && !voice.localService && /google/i.test(voice.name);
+      const chunks = splitForSpeech(cleanText);
+      // Word offset of each sentence in the whole line, so the bubble follows the voice
+      const offsets: number[] = [];
+      chunks.reduce((n, c, i) => {
+        offsets[i] = n;
+        return n + c.split(/\s+/).filter(Boolean).length;
+      }, 0);
+      let voice = selectedVoiceRef.current;
 
-      const retry = (tryNumber: number) => {
+      const speakChunk = (index: number, tryNumber: number) => {
         if (!isCurrent() || hasFinished) return;
-        if (startTimerRef.current) clearTimeout(startTimerRef.current);
-        if (tryNumber < 1) {
-          synth.cancel();
-          setTimeout(() => attempt(tryNumber + 1), 150);
+        if (index >= chunks.length) {
+          // Crisp 100ms acoustic clearance buffer after speech ends
+          setTimeout(finishSpeech, 100);
           return;
         }
-        console.warn("[Speech] The browser didn't speak; showing the text instead");
-        setSpeechFailed(true);
-        finishSpeech();
-      };
-
-      const attempt = (tryNumber: number) => {
-        if (!isCurrent()) return;
+        const text = chunks[index];
         let started = false;
-        const utterance = new SpeechSynthesisUtterance(cleanText);
+        let done = false;
+        const utterance = new SpeechSynthesisUtterance(text);
         currentUtteranceRef.current = utterance;
-        if (selectedVoiceRef.current) utterance.voice = selectedVoiceRef.current;
+        if (voice) utterance.voice = voice;
         utterance.rate = 0.98; // Natural, conversational speed
         utterance.pitch = 1.0;
         utterance.volume = 1.0;
 
+        const next = () => {
+          if (done) return;
+          done = true;
+          clearTimers();
+          speakChunk(index + 1, 0);
+        };
+        const retry = (reason: string) => {
+          if (done || !isCurrent() || hasFinished) return;
+          done = true;
+          clearTimers();
+          synth.cancel();
+          if (tryNumber === 0) {
+            // An online voice that fails usually keeps failing: use the device's own voice
+            if (voice && !voice.localService && localVoiceRef.current) voice = localVoiceRef.current;
+            setTimeout(() => speakChunk(index, 1), 150);
+            return;
+          }
+          console.warn(`[Speech] Skipped a sentence the browser wouldn't say (${reason})`);
+          speakChunk(index + 1, 0);
+        };
+
         utterance.onstart = () => {
-          if (!isCurrent()) return;
+          if (!isCurrent() || done) return;
           started = true;
+          anySpoken = true;
           if (startTimerRef.current) clearTimeout(startTimerRef.current);
           setIsSpeaking(true);
-          if (needsKeepAlive) {
+          // Chrome's online Google voices stop after about 15 seconds unless nudged; other
+          // voices can go silent when paused and resumed, so only those get the nudge
+          if (voice && !voice.localService && /google/i.test(voice.name)) {
             clearKeepAlive();
             keepAliveTimerRef.current = setInterval(() => {
               if (synth.speaking) {
@@ -251,35 +315,43 @@ export function useQuestionSpeech({ preferBritish = false }: { preferBritish?: b
               }
             }, 8000);
           }
-          // Emergency watchdog: only ends things if the browser's speech locks up
+          // A sentence that runs far past its natural length has stalled: move on
+          const words = text.split(/\s+/).length;
           if (fallbackTimerRef.current) clearTimeout(fallbackTimerRef.current);
           fallbackTimerRef.current = setTimeout(() => {
-            if (synth.speaking) return;
-            console.log("[Speech] Failsafe timeout reached");
-            finishSpeech();
-          }, 90000);
+            if (!isCurrent() || done) return;
+            console.warn("[Speech] A sentence stalled; moving on");
+            synth.cancel();
+            next();
+          }, 3000 + words * 600);
         };
 
         utterance.onboundary = (e) => {
-          if (!isCurrent() || (e.name && e.name !== "word")) return;
-          const before = cleanText.slice(0, e.charIndex).trim();
-          setSpokenWordIndex(before ? before.split(/\s+/).length : 0);
+          if (!isCurrent() || done || (e.name && e.name !== "word")) return;
+          const before = text.slice(0, e.charIndex).trim();
+          setSpokenWordIndex(offsets[index] + (before ? before.split(/\s+/).length : 0));
         };
 
         utterance.onend = () => {
-          if (!isCurrent()) return;
+          if (!isCurrent() || done) return;
           // Ended without ever starting: the browser dropped it
-          if (!started) return retry(tryNumber);
-          // Crisp 100ms acoustic clearance buffer after speech ends
-          setTimeout(finishSpeech, 100);
+          if (!started) return retry("dropped");
+          next();
         };
 
         utterance.onerror = (e) => {
-          if (!isCurrent()) return;
+          if (!isCurrent() || done) return;
           if (e.error === "canceled" || e.error === "interrupted") return;
           console.warn("Speech synthesis notice:", e.error);
-          if (!started) return retry(tryNumber);
-          finishSpeech();
+          // Speech that isn't allowed yet (no click on the page) won't work on a retry either
+          if (e.error === "not-allowed") {
+            done = true;
+            clearTimers();
+            finishSpeech();
+            return;
+          }
+          if (!started) return retry(e.error);
+          next();
         };
 
         if (synth.paused) synth.resume();
@@ -287,17 +359,17 @@ export function useQuestionSpeech({ preferBritish = false }: { preferBritish?: b
           synth.speak(utterance);
         } catch (err) {
           console.warn("Failed to speak text:", err);
-          return retry(tryNumber);
+          return retry("threw");
         }
 
-        // Some browsers silently drop a sentence: if it hasn't started soon, try once more
+        // Some browsers silently drop a sentence: if it hasn't started soon, try again
         startTimerRef.current = setTimeout(() => {
-          if (isCurrent() && !started) retry(tryNumber);
+          if (isCurrent() && !started) retry("never started");
         }, 2500);
       };
 
       // Speaking straight after cancel() is where Chrome drops sentences, so give it a moment
-      setTimeout(() => attempt(0), 60);
+      setTimeout(() => speakChunk(0, 0), 60);
     },
     [audioEnabled, clearTimers]
   );

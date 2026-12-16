@@ -270,6 +270,37 @@ function isValidPlan(plan: ParsedQuestionPlan | null, expectedCount: number): pl
   return !plan.questions.some((q) => BANNED_TOPIC_PATTERN.test(q));
 }
 
+// Small, fast jobs (classifying a reply, rephrasing a question). Groq retires models from
+// time to time, so there is more than one to try.
+const QUICK_MODELS = ["openai/gpt-oss-20b", "openai/gpt-oss-120b"];
+
+async function quickChat(messages: ChatMessage[], label: string, maxTokens: number, timeoutMs: number): Promise<string | null> {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) return null;
+  const deadline = Date.now() + timeoutMs;
+  for (const model of QUICK_MODELS) {
+    try {
+      const content = await groqChat({
+        apiKey,
+        model,
+        messages,
+        label,
+        temperature: 0.3,
+        // gpt-oss thinks before answering; its thinking counts toward maxTokens
+        maxTokens,
+        extra: { reasoning_effort: "low" },
+        timeoutMs: Math.max(1000, deadline - Date.now()),
+        deadline,
+      });
+      if (content.trim()) return content.trim();
+    } catch {
+      // try the next model
+    }
+    if (deadline - Date.now() < 1000) break;
+  }
+  return null;
+}
+
 const BRANCH_PROMPT = `An IELTS examiner asked: "Do you work, or are you a student?" Classify the candidate's spoken answer (it may contain speech-recognition errors).
 Reply with exactly one word:
 work - they have a job now (including part-time, self-employed, or working while also studying, if work is their main activity)
@@ -279,29 +310,50 @@ other - none of these (unemployed, at home, retired, taking a break, unclear)`;
 
 /** Which questions should follow the work/study opener. Fast model; null if it fails. */
 export async function classifyWorkStudy(transcript: string): Promise<"work" | "study" | "graduate" | "other" | null> {
-  const apiKey = process.env.GROQ_API_KEY;
-  if (!apiKey || !transcript.trim()) return null;
+  if (!transcript.trim()) return null;
   try {
-    const content = await groqChat({
-      apiKey,
-      model: "llama-3.1-8b-instant",
-      messages: [
+    // A keyword fallback is ready if this fails, so it gets only a few seconds
+    const content = await quickChat(
+      [
         { role: "system", content: BRANCH_PROMPT },
         { role: "user", content: transcript.slice(0, 600) },
       ],
-      label: "branch",
-      temperature: 0,
-      maxTokens: 3,
-      timeoutMs: 4000,
-      // No rate-limit wait here: a keyword fallback is ready if this fails
-      deadline: Date.now() + 4000,
-    });
-    const word = String(content).trim().toLowerCase();
+      "branch",
+      300,
+      4000
+    );
+    const word = String(content ?? "").trim().toLowerCase();
     const match = /^(work|study|graduate|other)\b/.exec(word);
     return match ? (match[1] as "work" | "study" | "graduate" | "other") : null;
   } catch {
     return null;
   }
+}
+
+const REPHRASE_PROMPT = `You are Tota, an interviewer in a live spoken interview. The candidate didn't follow your question.
+
+If MODE is "rephrase": say the same question again in simpler, plainer words. Keep its meaning and scope exactly.
+If MODE is "clarify": the candidate asked what you mean. In one short sentence explain what you're looking for (for example a real situation, their own role, or their opinion), then ask the question again in plain words.
+
+Rules: natural spoken English, at most 2 sentences and about 40 words, no lists, no quotation marks, no praise, never answer the question for them. Start with a brief natural lead-in such as "Let me put it another way." or "Sure, what I mean is". Return only what Tota says.`;
+
+/** The same question, said more plainly or explained. Falls back to null when the AI is unavailable. */
+export async function rephraseQuestion(
+  question: string,
+  mode: "rephrase" | "clarify",
+  candidateSaid: string
+): Promise<string | null> {
+  const content = await quickChat(
+    [
+      { role: "system", content: REPHRASE_PROMPT },
+      { role: "user", content: `MODE: ${mode}\nYOUR QUESTION: ${question.slice(0, 600)}\nTHE CANDIDATE SAID: ${candidateSaid.slice(0, 300)}` },
+    ],
+    "rephrase",
+    600,
+    6000
+  );
+  const text = (content ?? "").replace(/^["']|["']$/g, "").trim();
+  return text && text.length < 400 ? text : null;
 }
 
 export type FollowUpResult =

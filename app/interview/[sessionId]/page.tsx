@@ -28,6 +28,7 @@ import {
   greetingFor,
   turnLimits,
 } from "@/lib/ielts/examiner";
+import { INTERVIEW_CLOSING } from "@/lib/conversation/metaRequests";
 import type { BodyLanguageMetrics, BodyLanguageAnalyzer } from "@/lib/bodyLanguage/BodyLanguageAnalyzer";
 
 interface FrameworkStepItem {
@@ -159,6 +160,12 @@ export default function InterviewPage() {
   // IELTS real test: questions are heard, not read, unless the candidate asks for the text
   const [showQuestionText, setShowQuestionText] = useState(false);
   const repeatCountRef = useRef(0);
+  // Mock interview: Tota's short acknowledgement before the next question
+  const [transitionLine, setTransitionLine] = useState("");
+  // The candidate asked for a moment to think, so the mic waits longer before giving up
+  const [thinkTime, setThinkTime] = useState(false);
+  // Coming back to a session part-way: wait for a click, since browsers won't let Tota speak before one
+  const [needsResume, setNeedsResume] = useState(false);
   const isSubmittingRef = useRef(false);
 
   // --- Anti-cheating Proctor Shield (Only active in serious mode during active practice stage) ---
@@ -217,7 +224,7 @@ export default function InterviewPage() {
   const spokenLead = (() => {
     const prefix = state.isFollowUp
       ? ""
-      : (currentQuestionDetail?.spokenPrefix ?? "").replace("{greeting}", greetingFor(new Date().getHours()));
+      : (currentQuestionDetail?.spokenPrefix ?? "").replace("{greeting}", greetingFor(new Date().getHours())) || transitionLine;
     if (!cutOff || state.isFollowUp || /^thank you/i.test(prefix)) return prefix;
     return `Thank you. ${prefix}`.trim();
   })();
@@ -268,13 +275,28 @@ export default function InterviewPage() {
   const repeatQuestionRef = useRef(repeatQuestion);
   repeatQuestionRef.current = repeatQuestion;
 
-  // The examiner closes the test out loud
+  // The examiner closes the test, and the interviewer the interview, out loud
+  const closingLine = isIeltsSpeaking ? ieltsEndLine : state.track === "mock-interview" ? INTERVIEW_CLOSING : "";
   const closingSaidRef = useRef(false);
   const sayClosing = useCallback(() => {
-    if (closingSaidRef.current) return;
+    if (closingSaidRef.current || !closingLine) return;
     closingSaidRef.current = true;
-    speak(ieltsEndLine, false);
-  }, [speak, ieltsEndLine]);
+    speak(closingLine, false);
+  }, [speak, closingLine]);
+
+  // Tota's reply to "could you repeat that?", "what do you mean?" or "can I have a moment?"
+  const respondToRequest = useCallback(
+    (say: string, request: string | undefined) => {
+      setAutoRecordTrigger(false);
+      setThinkTime(request === "think");
+      // "Take your time" is just said; the question stays on screen
+      if (request !== "think") setExaminerLine(say);
+      speak(say, false, () => handleSpeechFinished(false));
+    },
+    [speak, handleSpeechFinished]
+  );
+  const respondToRequestRef = useRef(respondToRequest);
+  respondToRequestRef.current = respondToRequest;
   const sayClosingRef = useRef(sayClosing);
   sayClosingRef.current = sayClosing;
 
@@ -313,6 +335,7 @@ export default function InterviewPage() {
           data.session.awaitingFollowUp
         ) {
           setSessionStage("practice");
+          setNeedsResume(data.session.currentQuestionIndex < data.session.questions.length);
         } else {
           setSessionStage("system-check");
         }
@@ -358,6 +381,7 @@ export default function InterviewPage() {
   useEffect(() => {
     if (
       sessionStage !== "practice" ||
+      needsResume ||
       state.isProcessing ||
       state.isComplete ||
       !state.currentQuestion
@@ -376,6 +400,7 @@ export default function InterviewPage() {
         setAutoRecordTrigger(false);
         setPrepSecondsLeft(null);
         setExaminerLine(null);
+        setThinkTime(false);
         repeatCountRef.current = 0;
         if (isCueCard) setCueNotes("");
         speak(textToSpeak, false, () => handleSpeechFinished(isCueCard));
@@ -383,6 +408,7 @@ export default function InterviewPage() {
     }
   }, [
     sessionStage,
+    needsResume,
     state.currentQuestionIndex,
     state.isFollowUp,
     state.currentQuestion,
@@ -493,7 +519,8 @@ export default function InterviewPage() {
         if (data.repeat) {
           repeatCountRef.current += 1;
           setState((prev) => ({ ...prev, isProcessing: false }));
-          setTimeout(() => repeatQuestionRef.current(false), 250);
+          const say = typeof data.say === "string" && data.say.trim() ? data.say : null;
+          setTimeout(() => (say ? respondToRequestRef.current(say, data.request) : repeatQuestionRef.current(false)), 250);
         } else if (data.isComplete) {
           setState((prev) => ({
             ...prev,
@@ -502,11 +529,12 @@ export default function InterviewPage() {
             isProcessing: false,
           }));
           setSessionStage("report");
-          if (payload.isIelts) sayClosingRef.current();
+          if (payload.inputMode !== "typed") sayClosingRef.current();
           // Tota starts writing the report while the closing screen is up
           requestReport().catch(() => {});
         } else if (data.followUpQuestion) {
           setCutOff(false);
+          setTransitionLine("");
           setState((prev) => ({
             ...prev,
             currentQuestion: data.followUpQuestion,
@@ -517,6 +545,7 @@ export default function InterviewPage() {
           setSessionStage("practice");
         } else if (data.nextQuestion) {
           setCutOff(payload.isIelts === true && payload.timedOut === true);
+          setTransitionLine(typeof data.transition === "string" ? data.transition : "");
           setState((prev) => ({
             ...prev,
             currentQuestionIndex: data.questionIndex,
@@ -1183,7 +1212,7 @@ export default function InterviewPage() {
           // Practice goes at your own pace, except the long turn, which always stops at two minutes
           maxSeconds={limits && (isSerious || isCueCard) ? limits.maxSeconds : undefined}
           silenceMs={limits?.silenceMs}
-          noSpeechSeconds={limits?.noSpeechSeconds}
+          noSpeechSeconds={thinkTime ? 60 : limits?.noSpeechSeconds}
           showLiveTranscript={!(isIeltsSpeaking && isSerious)}
           onRecordingComplete={handleRecordingComplete}
           onStartRecording={stop}
@@ -1332,6 +1361,33 @@ export default function InterviewPage() {
       )}
     </div>
   );
+
+  // Back in a session part-way through: one click so Tota is allowed to speak again
+  if (needsResume) {
+    return (
+      <div className="mx-auto max-w-md px-4 py-16">
+        <div className="space-y-4 rounded-3xl border border-line bg-white p-8 text-center shadow-sm">
+          <h1 className="font-serif text-3xl text-ink">Welcome back</h1>
+          <p className="text-sm leading-relaxed text-stone-muted">
+            Your answers so far are saved. {isIeltsSpeaking ? "The examiner" : "Tota"} will pick up with the next question.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setNeedsResume(false);
+              if (isSerious) proctor.requestFullscreen();
+            }}
+            className="w-full rounded-2xl bg-moss px-6 py-3.5 text-base font-semibold text-cream transition-colors hover:bg-moss-deep"
+          >
+            Continue
+          </button>
+          <button type="button" onClick={leaveNow} className="text-sm text-stone-muted hover:text-ink">
+            Leave for now
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   // ─────────────────────────────────────────────────────────────
   // MODE 1: PRACTICE (your normal window, camera optional, tap to record)

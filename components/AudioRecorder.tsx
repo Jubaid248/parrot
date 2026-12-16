@@ -87,6 +87,8 @@ const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(functi
   const noiseFloorDevRef = useRef<number>(5.0);
   const hasSpokenRef = useRef(false);
   const liveTranscriptRef = useRef<string>("");
+  // Text from earlier recogniser runs within this answer (Chrome restarts it during long answers)
+  const committedTranscriptRef = useRef<string>("");
 
   const timedOutRef = useRef(false);
   // Each autoStart trigger starts one recording; otherwise a stopped recorder would be replaced
@@ -300,6 +302,7 @@ const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(functi
       timedOutRef.current = false;
       setLiveTranscript("");
       liveTranscriptRef.current = "";
+      committedTranscriptRef.current = "";
       setUserHasSpoken(false);
       hasSpokenRef.current = false;
       const now = Date.now();
@@ -389,7 +392,7 @@ const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(functi
             for (let i = 0; i < event.results.length; i++) {
               current += event.results[i][0].transcript + " ";
             }
-            const trimmed = current.trim();
+            const trimmed = [committedTranscriptRef.current, current.trim()].filter(Boolean).join(" ");
             setLiveTranscript(trimmed);
             liveTranscriptRef.current = trimmed;
 
@@ -402,6 +405,8 @@ const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(functi
 
           recognition.onend = () => {
             if (isStoppingOrStoppedRef.current || isAbortingRef.current) return;
+            // The next run starts with no results, so keep what this one heard
+            committedTranscriptRef.current = liveTranscriptRef.current;
             // Auto-restart recognition only if actively recording
             if (
               mediaRecorderRef.current &&

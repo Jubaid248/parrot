@@ -13,9 +13,10 @@ import { sanitizeTally } from "@/lib/bodyLanguage/metrics";
 import { transcribeAudio } from "@/lib/ai/transcribe";
 import { requireUser, requireOwnedSession } from "@/lib/auth";
 import { rateLimit } from "@/lib/rateLimit";
-import { classifyWorkStudy, generateFollowUp } from "@/lib/ai/llm";
+import { classifyWorkStudy, generateFollowUp, rephraseQuestion } from "@/lib/ai/llm";
+import { detectMetaRequest, interviewTransition, pickLine } from "@/lib/conversation/metaRequests";
 import type { FollowUpStyle } from "@/lib/config/sessionScript";
-import { MAX_REPEATS, NO_ANSWER, detectBranch, isRepeatRequest, isWhyPrompt, longTurnPrompt, nextIeltsIndex, topicTimeIsUp, whyPrompt } from "@/lib/ielts/examiner";
+import { MAX_REPEATS, NO_ANSWER, detectBranch, isWhyPrompt, longTurnPrompt, nextIeltsIndex, topicTimeIsUp, whyPrompt } from "@/lib/ielts/examiner";
 
 /**
  * Which follow-up (if any) Tota asks after a main answer. Scripted tracks set
@@ -197,14 +198,43 @@ export async function POST(req: NextRequest) {
     const isIelts = effectiveTrack === "ielts-speaking";
     const ieltsDetails: any[] = isIelts && Array.isArray(session.questionDetails) ? session.questionDetails : [];
 
-    // "Sorry, could you repeat that?" or silence: the examiner asks again instead of
-    // counting it as the answer, then moves on if it keeps happening
-    if (isIelts && (isFollowUp || ieltsDetails[idx]?.kind !== "cue-card")) {
-      const heardNothing = !transcript.trim() || transcript === "No response detected.";
-      const repeats = typeof repeatCount === "number" && Number.isFinite(repeatCount) ? repeatCount : 0;
-      if (repeats < MAX_REPEATS && (isRepeatRequest(transcript) || (heardNothing && repeats === 0))) {
+    // "Sorry, could you repeat that?", "What do you mean?", "Can I have a moment?" or silence:
+    // the interviewer responds the way a person would instead of counting it as the answer.
+    // After a couple of these the next reply is taken as the answer, so nobody gets stuck.
+    const isLongTurn = isIelts && !isFollowUp && ieltsDetails[idx]?.kind === "cue-card";
+    const repeats = typeof repeatCount === "number" && Number.isFinite(repeatCount) ? Math.max(0, repeatCount) : 0;
+    if (!isLongTurn && repeats < MAX_REPEATS) {
+      const heardNothing = !typed && (!transcript.trim() || transcript === "No response detected.");
+      const request = heardNothing && repeats === 0 ? "repeat" : detectMetaRequest(transcript);
+      if (request) {
+        // An IELTS examiner may only repeat a question, not explain it; elsewhere Tota
+        // repeats, then rephrases, or explains what it is asking for
+        let say: string;
+        if (request === "think") {
+          say = pickLine("think", idx + repeats);
+        } else if (isIelts) {
+          say = request === "clarify" && (isFollowUp || ieltsDetails[idx]?.part === 3)
+            ? (await rephraseQuestion(questionText, "rephrase", transcript)) ?? questionText
+            : questionText;
+        } else if (heardNothing) {
+          say = `Sorry, I didn't catch that. ${questionText}`;
+        } else if (request === "repeat" && repeats === 0) {
+          say = `${pickLine("ack", idx)} ${questionText}`;
+        } else {
+          say = (await rephraseQuestion(questionText, request === "clarify" ? "clarify" : "rephrase", transcript))
+            ?? `${pickLine("ack", idx + 1)} ${questionText}`;
+        }
         await releaseTurn(sessionId);
-        return NextResponse.json({ repeat: true, questionIndex: idx, totalQuestions, isFollowUp });
+        lockedSessionId = null;
+        return NextResponse.json({
+          repeat: true,
+          request,
+          say,
+          transcript,
+          questionIndex: idx,
+          totalQuestions,
+          isFollowUp,
+        });
       }
     }
     if (!transcript.trim()) transcript = NO_ANSWER;
@@ -256,9 +286,16 @@ export async function POST(req: NextRequest) {
 
       await updateInterviewSession(sessionId, updates);
 
+      // A mock interviewer acknowledges the answer before moving on, like a person would
+      const transition =
+        effectiveTrack === "mock-interview" && !nextDetail?.spokenPrefix
+          ? interviewTransition(nextIndex, totalQuestions, nextDetail?.stage)
+          : undefined;
+
       return NextResponse.json({
         transcript,
         nextQuestion,
+        ...(transition ? { transition } : {}),
         questionIndex: nextIndex,
         totalQuestions,
         isFollowUp: false,
