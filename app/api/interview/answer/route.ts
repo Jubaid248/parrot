@@ -11,12 +11,12 @@ import {
 } from "@/lib/store";
 import { sanitizeTally } from "@/lib/bodyLanguage/metrics";
 import { transcribeAudio } from "@/lib/ai/transcribe";
-import { requireUser, requireOwnedSession } from "@/lib/auth";
+import { requirePractitioner, requireOwnedSession } from "@/lib/auth";
 import { rateLimit } from "@/lib/rateLimit";
 import { classifyWorkStudy, generateFollowUp, rephraseQuestion } from "@/lib/ai/llm";
 import { detectMetaRequest, interviewTransition, pickLine } from "@/lib/conversation/metaRequests";
 import type { FollowUpStyle } from "@/lib/config/sessionScript";
-import { MAX_REPEATS, NO_ANSWER, detectBranch, isWhyPrompt, longTurnPrompt, nextIeltsIndex, topicTimeIsUp, whyPrompt } from "@/lib/ielts/examiner";
+import { MAX_REPEATS, NO_ANSWER, detectBranch, isBareWhy, longTurnPrompt, needsPart3Probe, nextIeltsIndex, topicTimeIsUp } from "@/lib/ielts/examiner";
 
 /**
  * Which follow-up (if any) Tota asks after a main answer. Scripted tracks set
@@ -62,7 +62,7 @@ export async function POST(req: NextRequest) {
   // Set once this request holds the session's turn lock, so a failure can release it
   let lockedSessionId: string | null = null;
   try {
-    const user = await requireUser();
+    const user = await requirePractitioner();
     if (!user.ok) return user.response;
     const limited = await rateLimit(user.value, "answer");
     if (limited) return limited;
@@ -333,9 +333,9 @@ export async function POST(req: NextRequest) {
       ];
       const outOfTime = topicTimeIsUp(ieltsDetails, soFar, detail.group);
       if (detail.kind === "cue-card") followUpQuestion = longTurnPrompt(duration, transcript);
-      else if (detail.why && !outOfTime) followUpQuestion = whyPrompt(transcript, earlier.filter((a: any) => isWhyPrompt(a.followUpText)).length);
-      // No probing once the topic's time is up, or when there was no answer to probe
-      if (outOfTime || transcript === NO_ANSWER) style = null;
+      // No probing once the topic's time is up, when there was no answer to probe, or when
+      // the answer was already developed: then the next scripted question follows
+      if (outOfTime || transcript === NO_ANSWER || !needsPart3Probe(transcript)) style = null;
     }
 
     if (style) {
@@ -348,7 +348,7 @@ export async function POST(req: NextRequest) {
           : {}),
       });
       if (result.followUpQuestion) {
-        followUpQuestion = result.followUpQuestion;
+        if (!isIelts || !isBareWhy(result.followUpQuestion)) followUpQuestion = result.followUpQuestion;
       } else {
         // Keep the conversation moving rather than stopping the session on an LLM hiccup
         console.warn("[Answer API] Follow-up generation failed, moving on:", result.error);

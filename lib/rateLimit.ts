@@ -44,25 +44,33 @@ export type RateLimitKey = keyof typeof limiters;
 const guestDaily = limiter("guest:d", 3, "1 d");
 // Across all guests, so one viral post can't spend the whole Groq quota
 const guestGlobal = limiter("guest:all", 300, "1 d");
+// Signed-out IELTS parts: three per visitor, with room for a few people on one network.
+// Each part is a whole session of AI calls, so the overall cap is lower.
+const guestPartDaily = limiter("guest:part:d", 9, "1 d");
+const guestPartGlobal = limiter("guest:part:all", 150, "1 d");
 
 /** The visitor's IP as Vercel reports it (first x-forwarded-for entry). */
 export function clientIp(headers: Headers): string {
   return headers.get("x-forwarded-for")?.split(",")[0]?.trim() || headers.get("x-real-ip") || "unknown";
 }
 
-/** Budget check for the no-sign-in trial. Returns a response to send back, or null to go ahead. */
-export async function guestRateLimit(ip: string): Promise<NextResponse | null> {
+/**
+ * Budget check for guests: one trial answer, or the start of a free IELTS part.
+ * Returns a response to send back, or null to go ahead.
+ */
+export async function guestRateLimit(ip: string, kind: "answer" | "ielts-part" = "answer"): Promise<NextResponse | null> {
+  const [daily, overall] = kind === "answer" ? [guestDaily, guestGlobal] : [guestPartDaily, guestPartGlobal];
   if (failClosed) {
     return NextResponse.json({ error: "The free trial is temporarily unavailable. Sign in to practice." }, { status: 503 });
   }
-  if (guestGlobal && !(await guestGlobal.limit("all")).success) {
+  if (overall && !(await overall.limit("all")).success) {
     return NextResponse.json(
       { error: "The free trial is busy today. Sign in with Google to keep practicing." },
       { status: 429 }
     );
   }
-  if (guestDaily) {
-    const { success, reset } = await guestDaily.limit(ip);
+  if (daily) {
+    const { success, reset } = await daily.limit(ip);
     if (!success) {
       const retryAfter = Math.max(1, Math.ceil((reset - Date.now()) / 1000));
       return NextResponse.json(

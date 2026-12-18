@@ -1,5 +1,5 @@
 /**
- * How the IELTS examiner runs the test: what to ask next, when to ask "Why?", when to
+ * How the IELTS examiner runs the test: what to ask next, when to follow up, when to
  * repeat a question, and how long answers may run. Pure functions, shared by the answer
  * API and the interview page.
  */
@@ -12,7 +12,6 @@ interface TurnDetail {
   kind?: string;
   group?: string;
   groupBudgetSec?: number;
-  why?: boolean;
   branchOpener?: boolean;
   branch?: string;
   onlyAfterShortTurn?: boolean;
@@ -105,33 +104,19 @@ export function isRepeatRequest(transcript: string): boolean {
   return REPEAT_REQUEST.some((re) => re.test(text));
 }
 
-// ─── "Why?" and "Why not?" ──────────────────────────────────────────────────
+// ─── Following up ───────────────────────────────────────────────────────────
 
-const REASON_MARKERS =
-  /\b(because|cause|cos|since|so that|that's why|the reason|due to|thanks to|it (helps|makes|means|allows|lets|gives))\b/i;
-const NEGATIVE_OPENING =
-  /^((well|um+|uh+|oh|actually|honestly|to be honest|hmm+) )*(no|not|nope|never|hardly|rarely|i (don't|do not|didn't|did not|wouldn't|haven't|can't|couldn't|never)|i'm not)\b/i;
+/** About 20 seconds of speech: a Part 3 answer shorter than this hasn't been developed yet. */
+const DEVELOPED_ANSWER_WORDS = 45;
 
-/** Real examiners use "Why?" sparingly: once in Part 1 at most. */
-export const MAX_WHY_PROMPTS = 1;
-/** Only a bare answer like "Yes, I do." gets one; a couple of sentences already counts as an answer. */
-const WHY_MAX_WORDS = 8;
-
-export function isWhyPrompt(text: string | null | undefined): boolean {
-  return text === "Why?" || text === "Why not?";
+/** In Part 3 the examiner only asks for more when the answer was short. */
+export function needsPart3Probe(transcript: string): boolean {
+  return wordCount(transcript) < DEVELOPED_ANSWER_WORDS;
 }
 
-/**
- * The printed "Why? / Why not?" prompt, or null. Asked only after a very short answer that
- * gave no reason, and only if the examiner hasn't used it already (`alreadyAsked`).
- */
-export function whyPrompt(transcript: string, alreadyAsked = 0): "Why?" | "Why not?" | null {
-  if (alreadyAsked >= MAX_WHY_PROMPTS) return null;
-  const text = transcript.replace(/’/g, "'").replace(/[^\w\s']/g, " ").replace(/\s+/g, " ").trim();
-  const count = wordCount(text);
-  if (count === 0 || transcript === NO_ANSWER) return null;
-  if (REASON_MARKERS.test(text) || count > WHY_MAX_WORDS) return null;
-  return NEGATIVE_OPENING.test(text) ? "Why not?" : "Why?";
+/** A bare "Why?" or "Why not?" sounds abrupt from Tota, so it is never asked on its own. */
+export function isBareWhy(text: string | null | undefined): boolean {
+  return /^\W*(and |but |so )?why( not| is that| so)?\W*$/i.test(text ?? "");
 }
 
 /** After a very short long turn, the examiner encourages the candidate to keep going. */

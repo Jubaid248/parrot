@@ -1,1 +1,1 @@
-export { default } from "@/components/SignedInLayout";
+export { default } from "@/components/PracticeLayout";

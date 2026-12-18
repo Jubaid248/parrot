@@ -17,7 +17,7 @@ export interface GuestQuestion {
 const IELTS: GuestQuestion[] = IELTS_PART1_TOPICS.map((t) => ({
   id: `ielts:${t.id}`,
   kind: "ielts" as const,
-  text: t.questions[0].text,
+  text: t.questions[0],
 }));
 
 const INTERVIEW: GuestQuestion[] = [

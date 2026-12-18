@@ -1,13 +1,16 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unused-vars */
 import { NextRequest, NextResponse } from "next/server";
 import { v4 as uuidv4 } from "uuid";
-import { createInterviewSession, recentIeltsTopicIds } from "@/lib/store";
-import { requireUser } from "@/lib/auth";
-import { rateLimit } from "@/lib/rateLimit";
+import { cookies } from "next/headers";
+import { createInterviewSession, ieltsTestHistory } from "@/lib/store";
+import { currentPractitioner, signInRequired } from "@/lib/auth";
+import { clientIp, guestRateLimit, rateLimit } from "@/lib/rateLimit";
 import { addCredits, spendCredit } from "@/lib/billing/credits";
 import { generateInitialQuestions } from "@/lib/ai/llm";
 import { getCommunicationBuilderSessionQuestions, QuestionBankItem } from "@/lib/config/questionBank";
 import { getIeltsSpeakingSessionQuestions, type IeltsPart } from "@/lib/config/ieltsQuestionBank";
+import { GUEST_TEST, isTestNumber } from "@/lib/config/ieltsMockTests";
+import { GUEST_COOKIE, GUEST_COOKIE_MAX_AGE, guestUserId } from "@/lib/config/guest";
 import { getDebateSessionQuestions } from "@/lib/config/debateBank";
 import { getNegotiationSessionQuestions } from "@/lib/config/negotiationBank";
 
@@ -33,13 +36,55 @@ function cleanText(value: unknown, max: number): string {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
 
+/**
+ * A visitor who hasn't signed in: each part of one practice test, once. Coming back to an
+ * unfinished part reopens it instead of starting another.
+ */
+async function startGuestPart(req: NextRequest, body: any, guestId: string | null): Promise<NextResponse> {
+  if (body.track !== "ielts-speaking") return signInRequired();
+  if (![1, 2, 3].includes(body.part)) return signInRequired("Sign in to take a full test.");
+  const part = body.part as IeltsPart;
+
+  const earlier = guestId ? (await ieltsTestHistory(guestId)).find((a) => a.parts.includes(part)) : undefined;
+  if (earlier?.status === "in_progress") return NextResponse.json({ sessionId: earlier.sessionId });
+  if (earlier) {
+    return NextResponse.json(
+      { error: `You've already taken your free Part ${part}. Sign in to take more tests.`, code: "guest_used" },
+      { status: 403 }
+    );
+  }
+  const limited = await guestRateLimit(clientIp(req.headers), "ielts-part");
+  if (limited) return limited;
+
+  const cookieValue = guestId ? guestId.slice("guest:".length) : uuidv4();
+  const { questions, details } = getIeltsSpeakingSessionQuestions(GUEST_TEST, part);
+  const session = await createInterviewSession({
+    sessionId: uuidv4(),
+    userId: guestUserId(cookieValue) as string,
+    jobDescription: "IELTS Speaking Practice Exam",
+    resumeText: "N/A",
+    questions,
+    questionDetails: details,
+    track: "ielts-speaking",
+    mockTest: GUEST_TEST,
+  });
+  cookies().set(GUEST_COOKIE, cookieValue, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: GUEST_COOKIE_MAX_AGE,
+  });
+  return NextResponse.json({ sessionId: session.sessionId });
+}
+
 export async function POST(req: NextRequest) {
   // Set once a credit is taken, so any failure below gives it back
   let chargedUser: string | null = null;
   try {
-    const user = await requireUser();
-    if (!user.ok) return user.response;
-    const userId = user.value;
+    const who = await currentPractitioner();
+    if (!who || who.isGuest) return await startGuestPart(req, await req.json(), who?.userId ?? null);
+    const userId = who.userId;
     const limited = await rateLimit(userId, "startHourly", "startDaily");
     if (limited) return limited;
 
@@ -56,6 +101,10 @@ export async function POST(req: NextRequest) {
         { error: "Both resumeText and jobDescription are required for mock interview." },
         { status: 400 }
       );
+    }
+
+    if (track === "ielts-speaking" && !isTestNumber(body.test)) {
+      return NextResponse.json({ error: "Choose one of the practice tests." }, { status: 400 });
     }
 
     // Every session costs one credit, taken before any AI work starts
@@ -78,7 +127,7 @@ export async function POST(req: NextRequest) {
     } else if (track === "ielts-speaking") {
       // The examiner's script for the full test, or only the part asked for
       const part = [1, 2, 3].includes(body.part) ? (body.part as IeltsPart) : undefined;
-      const ieltsData = getIeltsSpeakingSessionQuestions(part, await recentIeltsTopicIds(userId));
+      const ieltsData = getIeltsSpeakingSessionQuestions(body.test, part);
       questions = ieltsData.questions;
       questionDetails = ieltsData.details;
     } else if (track === "debate-practice") {
@@ -126,6 +175,7 @@ export async function POST(req: NextRequest) {
       questions,
       questionDetails,
       track,
+      ...(track === "ielts-speaking" ? { mockTest: body.test } : {}),
     });
     chargedUser = null; // the session exists, so the credit is spent
 

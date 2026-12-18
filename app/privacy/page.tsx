@@ -52,6 +52,13 @@ export default function PrivacyPage() {
         not stored. To limit each visitor to a few tries a day, your IP address is counted in Upstash and that count
         expires after 24 hours.
       </p>
+      <p>
+        You can also take each part of one IELTS Speaking test without signing in. To show you your report, we store
+        the questions, your answers as text and the feedback, like any other practice session, and set a cookie with a
+        random id so only your browser can open them. The cookie lasts 30 days. If you sign in on the same browser,
+        those sessions move to your account, where you can delete them. Otherwise they are deleted automatically after
+        90 days.
+      </p>
 
       <h2>How we use it</h2>
       <ul>

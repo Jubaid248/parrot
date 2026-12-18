@@ -75,6 +75,7 @@ export async function createInterviewSession(data: {
   questions: string[];
   questionDetails?: any[];
   track?: string;
+  mockTest?: number;
 }): Promise<any> {
   const useMongo = await checkMongoConnection();
   if (useMongo) {
@@ -354,21 +355,59 @@ function partsOf(details: any): number[] {
   return Array.from(new Set(details.map((d) => d?.part).filter((p): p is number => typeof p === "number")));
 }
 
-/** Topics and cue cards from the user's last few IELTS sessions, so new ones feel new. */
-export async function recentIeltsTopicIds(userId: string): Promise<string[]> {
+export interface IeltsAttempt {
+  sessionId: string;
+  /** Number of the practice test. */
+  test: number;
+  /** The parts it covered: all three for a full test. */
+  parts: number[];
+  status: "in_progress" | "completed";
+  /** Estimated band, once there is a report. */
+  band: number | null;
+}
+
+/** The user's attempts at the numbered IELTS tests, newest first. */
+export async function ieltsTestHistory(userId: string): Promise<IeltsAttempt[]> {
   const useMongo = await checkMongoConnection();
-  const sessions: any[] = useMongo
-    ? await InterviewSession.find({ userId, track: "ielts-speaking" })
-        .sort({ createdAt: -1 })
-        .limit(6)
-        .select("questionDetails.topicId")
-        .lean()
-    : Array.from(memorySessions.values())
-        .filter((s) => s.userId === userId && s.track === "ielts-speaking")
-        .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))
-        .slice(0, 6);
-  const ids = sessions.flatMap((s) => (Array.isArray(s.questionDetails) ? s.questionDetails.map((d: any) => d?.topicId) : []));
-  return Array.from(new Set(ids.filter((id): id is string => typeof id === "string")));
+  let sessions: any[];
+  let reports: any[];
+  if (useMongo) {
+    sessions = await InterviewSession.find({ userId, track: "ielts-speaking", mockTest: { $ne: null } })
+      .sort({ createdAt: -1 })
+      .limit(300)
+      .select("sessionId mockTest status questionDetails.part")
+      .lean();
+    reports = await FeedbackReport.find({ sessionId: { $in: sessions.map((s) => s.sessionId) } })
+      .select("sessionId overallBand perAnswerFeedback.overallBand")
+      .lean();
+  } else {
+    sessions = Array.from(memorySessions.values())
+      .filter((s) => s.userId === userId && s.track === "ielts-speaking" && s.mockTest)
+      .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
+    reports = sessions.map((s) => memoryReports.get(s.sessionId)).filter(Boolean);
+  }
+  const reportBySession = new Map(reports.map((r) => [r.sessionId, r]));
+  return sessions.map((s) => {
+    const report = reportBySession.get(s.sessionId);
+    return {
+      sessionId: s.sessionId,
+      test: s.mockTest,
+      parts: partsOf(s.questionDetails),
+      status: s.status,
+      band: report ? overallScore(report, true) : null,
+    };
+  });
+}
+
+/** Gives a guest's sessions to the account they signed in with. */
+export async function claimGuestSessions(guestId: string, userId: string): Promise<void> {
+  if (await checkMongoConnection()) {
+    await InterviewSession.updateMany({ userId: guestId }, { $set: { userId } });
+    return;
+  }
+  for (const session of Array.from(memorySessions.values())) {
+    if (session.userId === guestId) session.userId = userId;
+  }
 }
 
 export interface PracticeProgress {
@@ -428,13 +467,14 @@ export async function listSessionsForUser(userId: string): Promise<any[]> {
     status: s.status,
     questionCount: s.questions?.length ?? 0,
     parts: partsOf(s.questionDetails),
+    mockTest: s.mockTest ?? null,
     createdAt: s.createdAt,
   });
   if (useMongo) {
     const sessions = await InterviewSession.find({ userId })
       .sort({ createdAt: -1 })
       .limit(100)
-      .select("sessionId track status questions questionDetails.part createdAt")
+      .select("sessionId track status questions questionDetails.part mockTest createdAt")
       .lean();
     return sessions.map(fields);
   }

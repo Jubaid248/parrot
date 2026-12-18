@@ -9,6 +9,8 @@ export interface IInterviewSession extends Document {
   questions: string[];
   questionDetails?: any[];
   track: string;
+  /** Which numbered IELTS practice test this is; empty for other tracks and older sessions. */
+  mockTest?: number | null;
   status: "in_progress" | "completed";
   currentQuestionIndex: number;
   awaitingFollowUp: boolean;
@@ -20,13 +22,14 @@ export interface IInterviewSession extends Document {
 const InterviewSessionSchema = new Schema<IInterviewSession>(
   {
     sessionId: { type: String, required: true, unique: true, index: true },
-    // Google account id of the owner (Auth.js token.sub); only they can read the session and its report
+    // Google account id of the owner (Auth.js token.sub), or "guest:<id>" before sign-in; only they can read the session and its report
     userId: { type: String, required: true, index: true },
     jobDescription: { type: String, required: true },
     resumeText: { type: String, required: true },
     questions: { type: [String], required: true },
     questionDetails: { type: Schema.Types.Mixed, default: [] },
     track: { type: String, default: "mock-interview" },
+    mockTest: { type: Number, default: null },
     status: {
       type: String,
       enum: ["in_progress", "completed"],

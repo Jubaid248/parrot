@@ -1,13 +1,6 @@
-import { pickRandom, type ScriptedTurn } from "@/lib/config/sessionScript";
-import {
-  IELTS_CUE_CARDS,
-  IELTS_FRAME_TOPICS,
-  IELTS_PART1_TOPICS,
-  IELTS_WORK_STUDY,
-  type IeltsCueCard,
-  type IeltsQuestion,
-  type IeltsTopic,
-} from "@/lib/config/ieltsQuestions";
+import type { ScriptedTurn } from "@/lib/config/sessionScript";
+import { IELTS_WORK_STUDY, type IeltsCueCard, type IeltsTopic } from "@/lib/config/ieltsQuestions";
+import { getIeltsMockTest, type IeltsMockTest } from "@/lib/config/ieltsMockTests";
 import { IELTS_BRANCHES, type IeltsBranch } from "@/lib/ielts/examiner";
 
 /**
@@ -29,14 +22,13 @@ export interface IeltsQuestionDetail extends ScriptedTurn {
   part: IeltsPart;
   kind: IeltsTurnKind;
   topic: string;
-  /** Id of the topic or card in the bank, so recent ones aren't repeated. */
+  /** Id of the topic or card in the bank. */
   topicId: string;
   question: string;
   bulletPoints?: string[];
   /** Questions asked as one set; the examiner moves on once the set's time is used up. */
   group?: string;
   groupBudgetSec?: number;
-  why?: boolean;
   /** Work/study opener: later turns with a `branch` are only asked if the answer matches. */
   branchOpener?: boolean;
   branch?: IeltsBranch;
@@ -62,14 +54,13 @@ export function formatCueCard(card: Pick<IeltsCueCard, "mainPrompt" | "bulletPoi
 
 type TopicBase = Pick<IeltsQuestionDetail, "topic" | "topicId" | "group">;
 
-function part1Turn(base: TopicBase, question: IeltsQuestion, extra: Partial<IeltsQuestionDetail> = {}): IeltsQuestionDetail {
+function part1Turn(base: TopicBase, question: string, extra: Partial<IeltsQuestionDetail> = {}): IeltsQuestionDetail {
   return {
     part: 1,
     kind: "part1",
     ...base,
-    question: question.text,
+    question,
     groupBudgetSec: PART1_BUDGET_SEC,
-    ...(question.why ? { why: true } : {}),
     followUpStyle: null,
     ...extra,
   };
@@ -91,20 +82,8 @@ function workStudyTurns(group: string, lead: string): IeltsQuestionDetail[] {
   ];
 }
 
-/** Prefers topics the user hasn't had recently; uses the whole list when too few are left. */
-function pickFresh<T extends { id: string }>(items: readonly T[], count: number, recent: ReadonlySet<string>): T[] {
-  const fresh = items.filter((i) => !recent.has(i.id));
-  return pickRandom(fresh.length >= count ? fresh : items, count);
-}
-
-function buildPart1(full: boolean, recent: ReadonlySet<string>): IeltsQuestionDetail[] {
-  const frame = `${full ? "Thank you." : "{greeting}."} ${PART1_FRAME}`;
-  const [topicA, topicB] = pickFresh(IELTS_PART1_TOPICS, 2, recent);
-  const [whereYouLive] = pickFresh(IELTS_FRAME_TOPICS, 1, recent);
-  const opening =
-    Math.random() < 0.5
-      ? workStudyTurns("p1-a", `${frame} Let's talk about ${IELTS_WORK_STUDY.topic}.`)
-      : topicTurns(whereYouLive, "p1-a", `${frame} Let's talk about ${whereYouLive.topic}.`);
+function buildPart1({ opening, topics: [topicA, topicB] }: IeltsMockTest, full: boolean): IeltsQuestionDetail[] {
+  const lead = `${full ? "Thank you." : "{greeting}."} ${PART1_FRAME} Let's talk about ${opening.topic}.`;
 
   const identity: IeltsQuestionDetail = {
     part: 1,
@@ -118,7 +97,7 @@ function buildPart1(full: boolean, recent: ReadonlySet<string>): IeltsQuestionDe
 
   return [
     ...(full ? [identity] : []),
-    ...opening,
+    ...("opener" in opening ? workStudyTurns("p1-a", lead) : topicTurns(opening, "p1-a", lead)),
     ...topicTurns(topicA, "p1-b", `Let's move on to talk about ${topicA.topic}.`),
     ...topicTurns(topicB, "p1-c", `Now, let's talk about ${topicB.topic}.`),
   ];
@@ -157,31 +136,27 @@ function buildPart3(card: IeltsCueCard, full: boolean): IeltsQuestionDetail[] {
         group: `p3-${themeIdx}`,
         groupBudgetSec: PART3_BUDGET_SEC,
         ...(i === 0 ? { spokenPrefix: lead } : {}),
-        // The examiner pushes the first two answers further, then lets the last one stand
+        // A short answer to the first two gets one follow-up; a developed one moves straight on
         followUpStyle: i < 2 ? "ielts-part3-probe" : null,
       })
     );
   });
 }
 
-/**
- * Builds an IELTS Speaking session: the full test, or a single part.
- * `recentTopicIds` are topics and cards the user had lately, which are avoided.
- */
+/** Builds an IELTS Speaking session from a numbered practice test: the full test, or a single part. */
 export function getIeltsSpeakingSessionQuestions(
-  part?: IeltsPart,
-  recentTopicIds: readonly string[] = []
+  testNumber: number,
+  part?: IeltsPart
 ): { questions: string[]; details: IeltsQuestionDetail[] } {
-  const recent = new Set(recentTopicIds);
+  const test = getIeltsMockTest(testNumber);
   const full = part === undefined;
-  const [card] = pickFresh(IELTS_CUE_CARDS, 1, recent);
 
   const details: IeltsQuestionDetail[] = [
-    ...(full || part === 1 ? buildPart1(full, recent) : []),
-    ...(full || part === 2 ? buildPart2(card, full) : []),
-    ...(full || part === 3 ? buildPart3(card, full) : []),
+    ...(full || part === 1 ? buildPart1(test, full) : []),
+    ...(full || part === 2 ? buildPart2(test.card, full) : []),
+    ...(full || part === 3 ? buildPart3(test.card, full) : []),
   ];
 
-  const questions = details.map((d) => (d.kind === "cue-card" ? formatCueCard(card) : d.question));
+  const questions = details.map((d) => (d.kind === "cue-card" ? formatCueCard(test.card) : d.question));
   return { questions, details };
 }

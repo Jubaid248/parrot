@@ -1,25 +1,23 @@
 /**
  * IELTS Speaking questions. Every question is original, written to the pattern of the
- * Cambridge practice tests:
- *  - Part 1: everyday topics of four questions. Questions marked `why` carry the printed
- *    "Why? / Why not?" prompt, asked only when the answer gave no reason.
+ * official practice tests:
+ *  - Part 1: everyday topics of four questions. About two thirds are Wh- questions, most are
+ *    about the present, with one about the past or an imagined situation. Yes/no questions
+ *    are fewer and "Do you prefer X or Y?" is rare. Each one stands on its own, with no
+ *    separate "Why?" afterwards.
  *  - Part 2: a task card with three points and a final "and explain" line, then one or
  *    two short rounding-off questions.
  *  - Part 3: two discussion topics linked to the card, three questions each, moving from
  *    describing, to comparing or judging, to speculating or arguing a view.
+ *
+ * lib/config/ieltsMockTests.ts arranges these into the numbered practice tests.
  */
-
-export interface IeltsQuestion {
-  text: string;
-  /** Printed with "Why? / Why not?": asked as a follow-up when the answer gives no reason. */
-  why?: boolean;
-}
 
 export interface IeltsTopic {
   id: string;
   /** Lowercase so it reads naturally in "Let's talk about ..." */
   topic: string;
-  questions: IeltsQuestion[];
+  questions: string[];
 }
 
 export interface IeltsPart3Theme {
@@ -41,34 +39,31 @@ export interface IeltsCueCard {
   part3Themes: [IeltsPart3Theme, IeltsPart3Theme];
 }
 
-const q = (text: string): IeltsQuestion => ({ text });
-const why = (text: string): IeltsQuestion => ({ text, why: true });
-
 // ─── Part 1: opening topic ──────────────────────────────────────────────────
 
 export const IELTS_WORK_STUDY = {
   id: "work-study",
   topic: "what you do",
-  opener: q("Do you work, or are you a student?"),
+  opener: "Do you work, or are you a student?",
   work: [
-    q("What does your job involve?"),
-    why("Was it easy for you to find this job?"),
-    why("Do you think you'll still be doing the same job in five years' time?"),
+    "What does your job involve?",
+    "What do you like most about your job?",
+    "What job would you like to be doing in five years' time?",
   ],
   study: [
-    q("What subject are you studying?"),
-    why("Do you prefer studying on your own or with other people?"),
-    q("What would you like to do when you finish your studies?"),
+    "What subject are you studying?",
+    "What do you like most about your studies?",
+    "What would you like to do when you finish your studies?",
   ],
   graduate: [
-    q("What did you study?"),
-    why("Did you enjoy being a student?"),
-    q("What are you planning to do next?"),
+    "What did you study?",
+    "What did you enjoy most about being a student?",
+    "What kind of work would you like to do?",
   ],
   other: [
-    q("How do you usually spend a typical weekday?"),
-    q("What kind of work would you like to do in the future?"),
-    why("Do you prefer being busy or having a lot of free time?"),
+    "How do you usually spend your day?",
+    "What do you enjoy doing most during the week?",
+    "What kind of work would you like to do in the future?",
   ],
 };
 
@@ -77,30 +72,30 @@ export const IELTS_FRAME_TOPICS: IeltsTopic[] = [
     id: "grew-up",
     topic: "the place where you grew up",
     questions: [
-      q("Where did you grow up?"),
-      q("What did you like doing there when you were a child?"),
-      why("Has that place changed much since then?"),
-      why("Would you recommend it as a place for visitors to go to?"),
+      "What kind of place did you grow up in?",
+      "What did you like doing there when you were a child?",
+      "What jobs do people there usually do?",
+      "How often do you go back there now?",
     ],
   },
   {
     id: "home",
     topic: "the home you live in now",
     questions: [
-      q("What kind of home do you live in?"),
-      why("Which part of your home do you like most?"),
-      q("What can you see from the windows of your home?"),
-      why("Would you like to move somewhere else one day?"),
+      "What kind of home do you live in?",
+      "How long have you lived there?",
+      "Which room do you spend most of your time in?",
+      "What would you change about your home if you could?",
     ],
   },
   {
     id: "area",
     topic: "the area you live in",
     questions: [
-      q("What's the area you live in like?"),
-      q("How long have you lived there?"),
-      q("What do people in your area usually do at weekends?"),
-      why("Is there anything you would change about your area?"),
+      "What's the area you live in like?",
+      "What do people in your area usually do at weekends?",
+      "How easy is it to travel around your area?",
+      "Would you say it's a good area for young people to live in?",
     ],
   },
 ];
@@ -112,240 +107,400 @@ export const IELTS_PART1_TOPICS: IeltsTopic[] = [
     id: "finding-your-way",
     topic: "finding your way",
     questions: [
-      q("How do you usually find your way to a place you haven't been to before?"),
-      why("Do you think you have a good sense of direction?"),
-      q("When was the last time you got lost?"),
-      why("Do you think paper maps are still useful?"),
+      "How do you usually find your way to a place you haven't been to before?",
+      "How often do you use a paper map?",
+      "When was the last time you got lost?",
+      "How good are you at giving directions to other people?",
     ],
   },
   {
     id: "snacks",
     topic: "snacks",
     questions: [
-      q("What do you usually eat when you're hungry between meals?"),
-      why("Did you eat different snacks when you were a child?"),
-      q("When do you think people are most likely to eat unhealthy snacks?"),
-      why("Would you like to change the kind of snacks you eat?"),
+      "What do you usually eat when you're hungry between meals?",
+      "Where do you normally buy snacks?",
+      "What snacks did you eat when you were a child?",
+      "How healthy are the snacks that people eat in your country?",
     ],
   },
   {
     id: "handwriting",
     topic: "writing by hand",
     questions: [
-      q("How often do you write something by hand?"),
-      why("Do you prefer typing or writing by hand?"),
-      q("How did you learn to write when you were a child?"),
-      why("Do you think children should still practise their handwriting?"),
+      "How often do you write something by hand?",
+      "What kinds of things do you write by hand?",
+      "Who taught you to write when you were a child?",
+      "Is it important to you to have neat handwriting?",
     ],
   },
   {
     id: "weekends",
     topic: "weekends",
     questions: [
-      q("What do you usually do at the weekend?"),
-      why("Do you prefer to plan your weekends or decide what to do on the day?"),
-      q("What did you do last weekend?"),
-      why("Do you think weekends should be longer?"),
+      "What do you usually do at the weekend?",
+      "Who do you like to spend your weekends with?",
+      "What did you do last weekend?",
+      "If you had an extra day off every week, how would you spend it?",
     ],
   },
   {
     id: "clothes",
     topic: "clothes",
     questions: [
-      q("What kind of clothes do you feel most comfortable in?"),
-      why("Do you enjoy shopping for clothes?"),
-      q("How often do you wear formal clothes?"),
-      why("Is it important to you what other people think about your clothes?"),
+      "What kind of clothes do you feel most comfortable in?",
+      "How often do you buy new clothes?",
+      "On what occasions do you wear formal clothes?",
+      "Do you ever ask other people for advice about what to wear?",
     ],
   },
   {
     id: "noise",
     topic: "noise",
     questions: [
-      q("Is the place where you live noisy or quiet?"),
-      q("Which sounds do you find relaxing?"),
-      why("Can you work or study well when there is noise around you?"),
-      why("Do you think cities will become quieter in the future?"),
+      "How noisy is the place where you live?",
+      "What sounds do you find relaxing?",
+      "What do you do if there is too much noise when you are trying to work or study?",
+      "Do you ever make a lot of noise yourself?",
     ],
   },
   {
     id: "buses-trains",
     topic: "buses and trains",
     questions: [
-      q("How often do you travel by bus or train?"),
-      why("Do you prefer sitting by the window or near the aisle?"),
-      q("What do you usually do during a long journey?"),
-      why("Would you use public transport more if it were cheaper?"),
+      "How often do you travel by bus or train?",
+      "What do you usually do during a long bus or train journey?",
+      "How easy is it to use public transport in your town or city?",
+      "What would make you use buses and trains more often?",
     ],
   },
   {
     id: "photographs",
     topic: "taking photographs",
     questions: [
-      q("How often do you take photographs?"),
-      why("Do you prefer taking photographs of people or of places?"),
-      q("What do you do with your photographs after you've taken them?"),
-      why("Would you ever like to take a photography course?"),
+      "What do you most like taking photographs of?",
+      "How often do you look at your old photographs?",
+      "Do you like being in photographs yourself?",
+      "Would you like to have lessons in photography?",
     ],
   },
   {
     id: "cooking",
     topic: "cooking",
     questions: [
-      q("Who does most of the cooking in your home?"),
-      q("What was the first dish you learned to make?"),
-      why("Do you prefer following a recipe or making things up as you cook?"),
-      why("Would you like to be a better cook?"),
+      "Who does most of the cooking in your home?",
+      "What was the first dish you learned to make?",
+      "How often do you try cooking something new?",
+      "What dish would you cook for a visitor from another country?",
     ],
   },
   {
     id: "being-on-time",
     topic: "being on time",
     questions: [
-      why("Are you usually on time when you meet people?"),
-      q("How do you feel when other people are late?"),
-      q("What do you do to make sure you aren't late for something important?"),
-      why("Do you think people are more relaxed about time than they were in the past?"),
+      "How important is it to you to be on time?",
+      "What do you do to make sure you aren't late for something?",
+      "How do you feel when you have to wait for someone who is late?",
+      "Have you ever missed something important because you were late?",
     ],
   },
   {
     id: "presents",
     topic: "presents",
     questions: [
-      q("When do people usually give presents in your country?"),
-      why("Do you find it easy to choose presents for other people?"),
-      q("What was the last present you received?"),
-      why("Do you prefer giving presents or receiving them?"),
+      "When do people usually give presents in your country?",
+      "How easy is it for you to choose presents for other people?",
+      "What was the last present you received?",
+      "Have you ever made a present for someone?",
     ],
   },
   {
     id: "internet",
     topic: "using the internet",
     questions: [
-      q("Which websites or apps do you use most often?"),
-      q("How did you learn to use the internet?"),
-      why("Do you ever look for health information online?"),
-      why("Would you find it difficult to spend a week without the internet?"),
+      "What do you use the internet for most often?",
+      "How did you learn to use the internet?",
+      "Is there anything you don't like about using the internet?",
+      "How would you spend a day without the internet?",
     ],
   },
   {
     id: "parks-trees",
     topic: "parks and trees",
     questions: [
-      q("Are there many trees in the area where you live?"),
-      q("How often do you spend time in a park?"),
-      why("Did you use to play in parks when you were a child?"),
-      why("Do you think your city needs more green spaces?"),
+      "How many parks are there near where you live?",
+      "What do people usually do in the parks in your town or city?",
+      "Did you play in parks when you were a child?",
+      "Where would you like to see more trees planted?",
     ],
   },
   {
     id: "keeping-in-touch",
     topic: "keeping in touch with people",
     questions: [
-      q("How do you usually keep in touch with your friends?"),
-      why("Do you prefer calling people or sending them messages?"),
-      q("How quickly do you normally reply to a message?"),
-      why("Would you ever send someone a letter instead of an email?"),
+      "How do you usually keep in touch with your friends?",
+      "Which member of your family do you contact most often?",
+      "Have you ever lost touch with a good friend?",
+      "What's the best way to stay in contact with someone who lives far away?",
     ],
   },
   {
     id: "sleep",
     topic: "sleep",
     questions: [
-      q("How many hours do you usually sleep at night?"),
-      q("What helps you fall asleep?"),
-      why("Do you ever sleep during the day?"),
-      why("Did you sleep better when you were younger?"),
+      "How many hours do you usually sleep at night?",
+      "What helps you to fall asleep?",
+      "Do you ever sleep during the day?",
+      "What do you do if you can't sleep?",
     ],
   },
   {
     id: "sport",
     topic: "sport",
     questions: [
-      q("Which sports did you play at school?"),
-      why("Do you prefer playing sport or watching it?"),
-      q("How do most people in your country follow sport?"),
-      why("Is there a sport you would like to try in the future?"),
+      "What sports are popular in your country?",
+      "How often do you play sport?",
+      "What sports did you do at school?",
+      "Is there a sport you would like to try in the future?",
     ],
   },
   {
     id: "music",
     topic: "music",
     questions: [
-      q("When do you usually listen to music?"),
-      why("Do you like the same kind of music as your parents?"),
-      q("When was the last time you heard live music?"),
-      why("Would you like to be able to play a musical instrument?"),
+      "When do you usually listen to music?",
+      "What kind of music do you like most?",
+      "Have you ever been to a concert?",
+      "If you could learn to play any musical instrument, which one would you choose?",
     ],
   },
   {
     id: "colours",
     topic: "colours",
     questions: [
-      q("Which colours do you like to wear?"),
-      why("Did you like the same colours when you were a child?"),
-      q("What colour are the walls in your home?"),
-      why("Would you ever buy a car in a very bright colour?"),
+      "What colours do you like to wear?",
+      "What colour are the walls in your home?",
+      "Have you always liked the same colours?",
+      "Are there any colours that have a special meaning in your country?",
     ],
   },
   {
     id: "languages",
     topic: "learning languages",
     questions: [
-      q("How many languages can you speak?"),
-      q("How were languages taught at your school?"),
-      why("Do you find it easier to speak or to understand a new language?"),
-      why("Is there another language you would like to learn?"),
+      "How many languages can you speak?",
+      "What do you find most difficult about learning a language?",
+      "How were languages taught at your school?",
+      "Which other language would you like to learn in the future?",
     ],
   },
   {
     id: "museums",
     topic: "museums",
     questions: [
-      q("Are there many museums in your town or city?"),
-      why("Did you enjoy visiting museums when you were a child?"),
-      q("What kind of museum do you find most interesting?"),
-      why("Do you think museums should be free for everyone?"),
+      "Are there many museums in your town or city?",
+      "How often do you go to museums?",
+      "When did you last visit a museum?",
+      "If you could open a museum, what would you put in it?",
     ],
   },
   {
     id: "weather",
     topic: "the weather",
     questions: [
-      q("What's the weather usually like at this time of year in your country?"),
-      why("Do you prefer hot weather or cold weather?"),
-      q("How does the weather affect what you do in your free time?"),
-      why("Would you like to live in a country with a very different climate?"),
+      "What's the weather usually like at this time of year in your country?",
+      "What kind of weather do you like best?",
+      "How does the weather affect your mood?",
+      "Would you like to live in a country with a very different climate?",
     ],
   },
   {
     id: "money",
     topic: "money",
     questions: [
-      q("What did you spend your money on when you were a child?"),
-      why("Do you find it easy to save money?"),
-      q("How do you keep track of what you spend?"),
-      why("Do you think schools should teach children about money?"),
+      "What do you spend most of your money on?",
+      "How do you usually pay for things in shops?",
+      "Did you get pocket money when you were a child?",
+      "How good are you at saving money?",
     ],
   },
   {
     id: "walking",
     topic: "walking",
     questions: [
-      q("How much walking do you do in a normal day?"),
-      why("Did you walk more when you were younger?"),
-      q("Where is a good place to go for a walk near your home?"),
-      why("Would you ever go on a walking holiday?"),
+      "How much walking do you do on a normal day?",
+      "Where is a good place to go for a walk near your home?",
+      "Who do you like to go for walks with?",
+      "Would you like to do more walking than you do now?",
     ],
   },
   {
     id: "news",
     topic: "the news",
     questions: [
-      q("How do you usually find out what is happening in the world?"),
-      why("Are you more interested in local news or international news?"),
-      q("How often do you talk about the news with your friends?"),
-      why("Do you think young people follow the news less than older people?"),
+      "How do you usually find out what is happening in the world?",
+      "What kind of news are you most interested in?",
+      "How often do you talk about the news with other people?",
+      "Have you ever been in the news, or known someone who was?",
+    ],
+  },
+  {
+    id: "plants",
+    topic: "plants and flowers",
+    questions: [
+      "Do you have any plants in your home?",
+      "When do people give flowers in your country?",
+      "Have you ever grown a plant yourself?",
+      "What plants or flowers would you choose if you had a garden?",
+    ],
+  },
+  {
+    id: "breakfast",
+    topic: "breakfast",
+    questions: [
+      "What do you usually have for breakfast?",
+      "What time do you normally have breakfast?",
+      "Is your breakfast at weekends different from your breakfast on other days?",
+      "What do people in your country traditionally eat for breakfast?",
+    ],
+  },
+  {
+    id: "shoes",
+    topic: "shoes",
+    questions: [
+      "How many pairs of shoes do you have?",
+      "Where do you usually buy your shoes?",
+      "What's more important to you when you buy shoes, comfort or style?",
+      "Have you ever bought shoes online?",
+    ],
+  },
+  {
+    id: "neighbours",
+    topic: "neighbours",
+    questions: [
+      "How well do you know your neighbours?",
+      "How often do you see the people who live near you?",
+      "Have you ever helped one of your neighbours?",
+      "What makes someone a good neighbour?",
+    ],
+  },
+  {
+    id: "reading",
+    topic: "reading",
+    questions: [
+      "What kinds of things do you like to read?",
+      "Where do you usually read?",
+      "What was your favourite book when you were a child?",
+      "Do you ever give books to other people as presents?",
+    ],
+  },
+  {
+    id: "tea-coffee",
+    topic: "tea and coffee",
+    questions: [
+      "How much tea or coffee do you drink every day?",
+      "Where do you like to go for a cup of tea or coffee?",
+      "When did you first try tea or coffee?",
+      "What do you usually offer visitors to drink in your home?",
+    ],
+  },
+  {
+    id: "shopping",
+    topic: "shopping",
+    questions: [
+      "How often do you go shopping?",
+      "What kind of shops are there near your home?",
+      "Do you enjoy going shopping with other people?",
+      "What was the last thing you bought online?",
+    ],
+  },
+  {
+    id: "your-phone",
+    topic: "your phone",
+    questions: [
+      "What do you use your phone for most often?",
+      "How old were you when you got your first phone?",
+      "When do you usually turn your phone off?",
+      "How would you feel if you lost your phone?",
+    ],
+  },
+  {
+    id: "art",
+    topic: "art",
+    questions: [
+      "What kind of art do you like?",
+      "Did you enjoy art lessons at school?",
+      "How often do you draw or paint?",
+      "What pictures do you have on the walls of your home?",
+    ],
+  },
+  {
+    id: "housework",
+    topic: "housework",
+    questions: [
+      "What housework do you do at home?",
+      "Is there any housework that you enjoy doing?",
+      "What jobs did you do around the house as a child?",
+      "If a robot could do one job in your home, what would you choose?",
+    ],
+  },
+  {
+    id: "birthdays",
+    topic: "birthdays",
+    questions: [
+      "How do you usually celebrate your birthday?",
+      "Do you find it easy to remember other people's birthdays?",
+      "What did you do on your last birthday?",
+      "Which birthdays are most important in your country?",
+    ],
+  },
+  {
+    id: "science",
+    topic: "science",
+    questions: [
+      "What science subjects did you study at school?",
+      "How interested are you in science now?",
+      "Have you ever been to a science museum?",
+      "What would you like scientists to invent in the future?",
+    ],
+  },
+  {
+    id: "cycling",
+    topic: "cycling",
+    questions: [
+      "How popular is cycling in your country?",
+      "How old were you when you learned to ride a bicycle?",
+      "When did you last ride a bicycle?",
+      "How safe is it to cycle in your town or city?",
+    ],
+  },
+  {
+    id: "names",
+    topic: "names",
+    questions: [
+      "Does your name have a special meaning?",
+      "Who chose your name?",
+      "What names are common in your country?",
+      "How good are you at remembering people's names?",
+    ],
+  },
+  {
+    id: "mornings",
+    topic: "mornings",
+    questions: [
+      "What time do you usually get up?",
+      "What's the first thing you do in the morning?",
+      "How easy do you find it to get up early?",
+      "What would your perfect morning be like?",
+    ],
+  },
+  {
+    id: "games",
+    topic: "games",
+    questions: [
+      "What games do you enjoy playing?",
+      "Who do you usually play games with?",
+      "What games did you play when you were a child?",
+      "How do you feel when you lose a game?",
     ],
   },
 ];

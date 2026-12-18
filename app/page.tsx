@@ -51,7 +51,7 @@ const FAQ = [
   },
   {
     q: "Is it free?",
-    a: "Parrot is free to try: answer one question without signing in, and every new account gets 2 full practice sessions free. After that you can buy a pack of sessions in taka or dollars. There's no subscription, and sessions never expire.",
+    a: "Parrot is free to try: take each part of an IELTS Speaking test once, or answer one interview question, without signing in. Every new account gets 2 full practice sessions free. After that you can buy a pack of sessions in taka or dollars. There's no subscription, and sessions never expire.",
   },
   {
     q: "Can I delete my data?",

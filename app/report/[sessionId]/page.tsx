@@ -4,6 +4,7 @@
 import { useState, useEffect, useRef } from "react";
 import Image from "next/image";
 import { useRouter, useParams } from "next/navigation";
+import { signIn, useSession } from "next-auth/react";
 import { getPromptLabel } from "@/components/FeedbackCard";
 import { answerScore as scoreOfAnswer, overallScore, stickyNotes } from "@/lib/reportScore";
 import ShareReport from "@/components/ShareReport";
@@ -22,6 +23,7 @@ interface ReportData {
     questions: string[];
     questionDetails?: any[];
     track?: string;
+    mockTest?: number | null;
     status: string;
     createdAt: string;
   };
@@ -67,6 +69,8 @@ export default function ReportPage() {
   const router = useRouter();
   const params = useParams();
   const sessionId = params.sessionId as string;
+  // Someone who took a free IELTS part without an account
+  const isGuest = useSession().status === "unauthenticated";
 
   const [data, setData] = useState<ReportData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -168,7 +172,9 @@ export default function ReportPage() {
         >
           {isIelts ? "← Practise IELTS Speaking again" : "← Start a new interview"}
         </button>
-        <span className="text-xs text-stone-soft">Session {sessionId.slice(0, 8)}</span>
+        <span className="text-xs text-stone-soft">
+          {data.session.mockTest ? `Practice Test ${data.session.mockTest}` : `Session ${sessionId.slice(0, 8)}`}
+        </span>
       </div>
       <h1 className="font-serif font-normal text-5xl sm:text-6xl leading-[1.02] text-ink pt-4">
         {isIelts
@@ -258,7 +264,20 @@ export default function ReportPage() {
   return (
     <div className={`${handFont.variable} max-w-5xl mx-auto space-y-8 px-4 sm:px-6 pt-10 sm:pt-14 pb-16`}>
       {header}
-      <ShareReport sessionId={sessionId} initialShareId={report.shareId ?? null} />
+      {isGuest ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-moss/20 bg-moss/5 px-5 py-4">
+          <p className="text-sm text-ink">Sign in to save this report to your account and take the full practice tests.</p>
+          <button
+            type="button"
+            onClick={() => signIn("google", { callbackUrl: `/report/${sessionId}` })}
+            className="rounded-xl bg-moss px-4 py-2 text-sm font-semibold text-cream hover:bg-moss-deep"
+          >
+            Sign in with Google
+          </button>
+        </div>
+      ) : (
+        <ShareReport sessionId={sessionId} initialShareId={report.shareId ?? null} />
+      )}
 
       {/* Board 1: the big picture */}
       <Board>
@@ -533,7 +552,7 @@ export default function ReportPage() {
 
       <div className="flex justify-center pt-2">
         <button
-          onClick={() => router.push("/mock-interview")}
+          onClick={() => router.push(isIelts ? "/ielts" : "/mock-interview")}
           className="rounded-2xl bg-moss px-6 py-3.5 text-[15px] font-semibold text-cream transition-colors hover:bg-moss-deep"
         >
           Practice again

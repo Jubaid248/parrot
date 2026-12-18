@@ -6,7 +6,7 @@ import {
   getFeedbackReport,
 } from "@/lib/store";
 import { generateFeedbackReport, FeedbackUnavailableError } from "@/lib/ai/llm";
-import { requireUser, requireOwnedSession } from "@/lib/auth";
+import { requirePractitioner, requireOwnedSession } from "@/lib/auth";
 import { rateLimit } from "@/lib/rateLimit";
 
 // AI calls can be slow; give Vercel functions up to 60s instead of the default
@@ -14,7 +14,7 @@ export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
   try {
-    const user = await requireUser();
+    const user = await requirePractitioner();
     if (!user.ok) return user.response;
     const limited = await rateLimit(user.value, "end");
     if (limited) return limited;

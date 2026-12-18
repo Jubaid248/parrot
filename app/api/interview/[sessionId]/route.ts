@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireUser, requireOwnedSession } from "@/lib/auth";
+import { requirePractitioner, requireOwnedSession } from "@/lib/auth";
 import {
   getAnswersForSession,
   getFeedbackReport,
@@ -12,7 +12,7 @@ export async function GET(
   try {
     const { sessionId } = params;
 
-    const user = await requireUser();
+    const user = await requirePractitioner();
     if (!user.ok) return user.response;
     const owned = await requireOwnedSession(sessionId, user.value);
     if (!owned.ok) return owned.response;
@@ -29,6 +29,7 @@ export async function GET(
         questions: session.questions,
         questionDetails: session.questionDetails,
         track: session.track,
+        mockTest: session.mockTest ?? null,
         status: session.status,
         currentQuestionIndex: session.currentQuestionIndex,
         awaitingFollowUp: session.awaitingFollowUp,
