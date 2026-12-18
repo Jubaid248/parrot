@@ -1,9 +1,11 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { signIn } from "next-auth/react";
 import FileUpload from "@/components/FileUpload";
-import { friendlyError, requestErrorFrom } from "@/lib/friendlyError";
+import { friendlyError, requestErrorFrom, RequestError } from "@/lib/friendlyError";
 import { OUT_OF_CREDITS_URL } from "@/lib/useLaunchTrack";
 
 const DRAFT_JD = "parrot_draft_jd";
@@ -25,6 +27,25 @@ export default function MockInterviewSetupPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [missingFields, setMissingFields] = useState({ jd: false, resume: false });
+  // Visitors who haven't signed in get one interview
+  const [isGuest, setIsGuest] = useState(false);
+  const [freeInterview, setFreeInterview] = useState<{ sessionId: string; status: string } | null>(null);
+
+  const checkGuest = useCallback(async () => {
+    try {
+      const res = await fetch("/api/guest/interview", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      setIsGuest(!data.signedIn);
+      setFreeInterview(data.interview);
+    } catch {
+      // The form still works; the start request checks again
+    }
+  }, []);
+
+  useEffect(() => {
+    checkGuest();
+  }, [checkGuest]);
 
   // The draft only survives a reload of this tab. A new visit starts blank, and
   // drafts older versions kept in localStorage are wiped.
@@ -110,7 +131,13 @@ export default function MockInterviewSetupPage() {
 
       router.push(`/interview/${data.sessionId}?mode=${mode}`);
     } catch (err) {
-      setError(friendlyError("start-questions", err));
+      // The free interview was already used, e.g. in another tab
+      if (err instanceof RequestError && err.status === 403) {
+        setError(err.message);
+        checkGuest();
+      } else {
+        setError(friendlyError("start-questions", err));
+      }
     } finally {
       setLoading(false);
     }
@@ -136,9 +163,47 @@ export default function MockInterviewSetupPage() {
           Paste the job description and add your resume. Tota writes behavioral and technical questions that match
           your experience to the job.
         </p>
+        {isGuest && !freeInterview && (
+          <p className="text-sm font-semibold text-moss">Your first interview is free, with no sign-in.</p>
+        )}
       </div>
 
-      {/* Main Form Box */}
+      {freeInterview ? (
+        <div className="boon-card space-y-4 rounded-3xl p-5 sm:p-10">
+          <h2 className="font-serif text-3xl text-ink">
+            {freeInterview.status === "completed" ? "You've taken your free interview" : "You have an interview in progress"}
+          </h2>
+          <p className="text-sm text-stone-muted">
+            {freeInterview.status === "completed"
+              ? "Sign in to keep your report and take more interviews. New accounts get free sessions."
+              : "Pick up where you left off. Your answers so far are saved."}
+          </p>
+          <div className="flex flex-wrap items-center gap-4">
+            {freeInterview.status === "completed" ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => signIn("google", { callbackUrl: "/mock-interview" })}
+                  className="rounded-xl bg-moss px-5 py-3 text-sm font-semibold text-cream hover:bg-moss-deep"
+                >
+                  Sign in with Google
+                </button>
+                <Link href={`/report/${freeInterview.sessionId}`} className="text-sm font-semibold text-moss underline underline-offset-4">
+                  View your report
+                </Link>
+              </>
+            ) : (
+              <Link
+                href={`/interview/${freeInterview.sessionId}`}
+                className="rounded-xl bg-moss px-5 py-3 text-sm font-semibold text-cream hover:bg-moss-deep"
+              >
+                Continue interview
+              </Link>
+            )}
+          </div>
+        </div>
+      ) : (
+      /* Main Form Box */
       <div className="boon-card rounded-3xl p-5 sm:p-10 space-y-8">
         {/* Job Description */}
         <div className="space-y-2.5">
@@ -310,6 +375,7 @@ export default function MockInterviewSetupPage() {
           )}
         </button>
       </div>
+      )}
     </div>
   );
 }

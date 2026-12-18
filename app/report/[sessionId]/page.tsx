@@ -1,17 +1,15 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { useState, useEffect, useRef } from "react";
-import Image from "next/image";
+import { useState, useEffect } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { signIn, useSession } from "next-auth/react";
 import { getPromptLabel } from "@/components/FeedbackCard";
 import { answerScore as scoreOfAnswer, overallScore, stickyNotes } from "@/lib/reportScore";
 import ShareReport from "@/components/ShareReport";
-import { BodyLanguageAnswerPanel, BodyLanguageReportCard } from "@/components/BodyLanguageReport";
-import { Board, ScoreRing, FillerTally, PaceRuler, AnswerPath, Sticky, StarChain, MarkedTranscript, EyeDoodles } from "@/components/report/Whiteboard";
-import { MARKER, markerFor, RoughBox } from "@/components/report/rough";
-import { handFont } from "@/components/report/fonts";
+import { BodyLanguageReportCard } from "@/components/BodyLanguageReport";
+import { AnswerRow, KeepDoing, ScoreCard, TopFixCard, type ScoreStat } from "@/components/report/ReportParts";
+import type { TopFix } from "@/lib/ai/reportText";
 import { friendlyError, requestErrorFrom } from "@/lib/friendlyError";
 import { IIeltsBands, IPerAnswerFeedback } from "@/lib/models/FeedbackReport";
 
@@ -42,6 +40,8 @@ interface ReportData {
     totalFillerWordCount: number;
     avgPace: number;
     overallSummary: string;
+    headline?: string | null;
+    topFix?: TopFix | null;
     overallBand?: number;
     ieltsBands?: IIeltsBands | null;
     avgEyeContactPercent?: number | null;
@@ -69,14 +69,12 @@ export default function ReportPage() {
   const router = useRouter();
   const params = useParams();
   const sessionId = params.sessionId as string;
-  // Someone who took a free IELTS part without an account
+  // Someone who took a free session without an account
   const isGuest = useSession().status === "unauthenticated";
 
   const [data, setData] = useState<ReportData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [selected, setSelected] = useState<number | null>(null);
-  const detailRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const fetchReport = async () => {
@@ -161,7 +159,6 @@ export default function ReportPage() {
   const onlyPart = ieltsParts.length === 1 ? ieltsParts[0] : null;
 
   const context = isDebate ? details[0]?.motion : isNegotiation ? details[0]?.scenarioTitle : null;
-  const unit = isIelts ? "prompt" : isDebate || isNegotiation ? "round" : "question";
 
   const header = (
     <div className="space-y-3">
@@ -176,22 +173,20 @@ export default function ReportPage() {
           {data.session.mockTest ? `Practice Test ${data.session.mockTest}` : `Session ${sessionId.slice(0, 8)}`}
         </span>
       </div>
-      <h1 className="font-serif font-normal text-5xl sm:text-6xl leading-[1.02] text-ink pt-4">
+      <h1 className="pt-2 font-serif text-4xl font-normal leading-tight text-ink sm:text-5xl">
         {isIelts
           ? onlyPart
-            ? `Your Part ${onlyPart}, scored.`
-            : "Your speaking, scored."
+            ? `Your Part ${onlyPart} report`
+            : "Your Speaking report"
           : isDebate
-          ? "How your case held up."
+          ? "Your debate report"
           : isNegotiation
-          ? "How your deal came together."
+          ? "Your negotiation report"
           : isCommBuilder
-          ? "How you came across."
-          : "Here’s how you did."}
+          ? "Your communication report"
+          : "Your interview report"}
       </h1>
-      <p className="text-[15px] text-stone-muted leading-relaxed max-w-[60ch]">
-        {context || `The big picture first, then every ${unit} broken down underneath.`}
-      </p>
+      {context && <p className="max-w-[60ch] text-[15px] leading-relaxed text-stone-muted">{context}</p>}
     </div>
   );
 
@@ -220,53 +215,82 @@ export default function ReportPage() {
   const feedback = report.perAnswerFeedback;
   const maxScore = isIelts ? 9 : 10;
   const answerScore = (fb: IPerAnswerFeedback): number | null => scoreOfAnswer(fb, isIelts);
-  // Typed-answer sessions have no voice, so the delivery panel explains that instead
+  // Typed-answer sessions have no voice, so there is no pace or filler words to show
   const allTyped = feedback.length > 0 && feedback.every((f) => f.inputMode === "typed");
   // Shared with the progress chart so both always show the same number
   const overall = overallScore(report, isIelts);
-
-  // Strongest answers' "what worked" and weakest answers' "what to improve" become the sticky notes
-  const byScore = feedback.map((fb, i) => ({ fb, i, s: answerScore(fb) ?? 0 }));
   // Shared with the public scorecard so it quotes the same notes
   const { keepDoing, workOnNext } = stickyNotes(report, isIelts);
+  // Older reports have no top fix, so they show the advice from the weakest answer
+  const topFix = report.topFix ?? (workOnNext[0] ? { title: workOnNext[0], why: "", tip: "" } : null);
 
   const labelFor = (i: number) => {
     // IELTS sessions skip some questions, so each answer carries its own position
     const raw = getPromptLabel(i + 1, track, details[feedback[i]?.questionIndex ?? i]);
-    // IELTS labels carry the topic too; the path only has room for the part
     return isIelts && raw ? raw.split(" · ").slice(0, 2).join(" · ") : raw || undefined;
   };
-  const eyeFor = (fb: any): number | null =>
-    typeof fb.bodyLanguage?.stats?.eyeContactPercent === "number"
-      ? fb.bodyLanguage.stats.eyeContactPercent
-      : typeof fb.eyeContactPercent === "number"
-      ? fb.eyeContactPercent
-      : null;
-  const eyeRows = feedback.map((fb, i) => ({ q: i + 1, label: labelFor(i), percent: eyeFor(fb) })).filter((r): r is { q: number; label: string | undefined; percent: number } => r.percent !== null);
-  // IELTS is marked on speech alone, so it has no camera review
-  const hasBodyLanguage =
-    !isIelts && (!!report.bodyLanguageReport || typeof report.avgEyeContactPercent === "number" || !!report.overallMovementScore);
 
+  const fillers = report.totalFillerWordCount;
+  const paceNote = report.avgPace > 160 ? "a little fast" : report.avgPace < 120 ? "a little slow" : "steady";
+  const stats: ScoreStat[] = isIelts
+    ? IELTS_CRITERIA.map(({ label, key }) => {
+        const vals = feedback.map((f) => f[key]).filter((v): v is number => typeof v === "number");
+        const band =
+          report.ieltsBands?.[key] ??
+          (vals.length ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 2) / 2 : null);
+        if (band === null) return { label, ratio: null, text: "Not scored" };
+        // Estimated from the transcript alone, so it doesn't get a bar like the others
+        if (key === "pronunciation") return { label, ratio: null, text: `${band}, a rough guide only` };
+        return { label, ratio: band / 9, text: String(band) };
+      })
+    : [
+        {
+          label: "Answers",
+          ratio: overall === null ? null : overall / 10,
+          text: overall === null ? "Not scored" : `${overall} out of 10`,
+        },
+        ...(allTyped
+          ? [{ label: "Delivery", ratio: null, text: "Not scored, because you typed" }]
+          : [
+              ...(report.avgPace > 0
+                ? [
+                    {
+                      label: "Pace",
+                      // Full between 120 and 160 words a minute, shorter the further outside it goes
+                      ratio: 1 - Math.min(0.9, Math.max(0, 120 - report.avgPace, report.avgPace - 160) / 60),
+                      text: `${report.avgPace} words a minute, ${paceNote}`,
+                    },
+                  ]
+                : []),
+              {
+                label: "Filler words",
+                ratio: 1 - Math.min(0.9, Math.max(0, fillers - 5) / 20),
+                text: `${fillers}, ${fillers <= 5 ? "nice and clean" : "a little high"}`,
+              },
+            ]),
+      ];
+  const ieltsNote = [
+    report.avgPace > 0 &&
+      `You spoke at ${report.avgPace} words a minute and used ${fillers} filler word${fillers === 1 ? "" : "s"}.`,
+    onlyPart && `This band is for Part ${onlyPart} alone; the real test scores all three parts together.`,
+    "This is a practice estimate, not an official IELTS score. Parrot is not affiliated with the IELTS partners.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const hasOldBodyLanguage = typeof report.avgEyeContactPercent === "number" || !!report.overallMovementScore;
   // Open the weakest answer first: that's where the most useful feedback is
-  const weakest = [...byScore].sort((a, b) => a.s - b.s)[0]?.i ?? 0;
-  const current = selected ?? weakest;
-  const fb = feedback[current];
-  const score = fb ? answerScore(fb) : null;
-  const eye = fb ? eyeFor(fb) : null;
-  const star = fb?.starAnalysis;
-  const showStar = !isIelts && !!star && Object.values(star).some((v) => typeof v === "string" && v.trim());
-
-  const choose = (i: number) => {
-    setSelected(i);
-    requestAnimationFrame(() => detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
-  };
+  const scores = feedback.map((fb) => answerScore(fb) ?? 0);
+  const weakest = scores.indexOf(Math.min(...scores));
 
   return (
-    <div className={`${handFont.variable} max-w-5xl mx-auto space-y-8 px-4 sm:px-6 pt-10 sm:pt-14 pb-16`}>
+    <div className="mx-auto max-w-3xl space-y-4 px-4 pb-16 pt-10 sm:px-6 sm:pt-14">
       {header}
-      {isGuest ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-moss/20 bg-moss/5 px-5 py-4">
-          <p className="text-sm text-ink">Sign in to save this report to your account and take the full practice tests.</p>
+      {isGuest && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-paper px-5 py-4">
+          <p className="text-sm text-ink">
+            Sign in to save this report to your account and {isIelts ? "take the full practice tests" : "take more interviews"}.
+          </p>
           <button
             type="button"
             onClick={() => signIn("google", { callbackUrl: `/report/${sessionId}` })}
@@ -275,288 +299,89 @@ export default function ReportPage() {
             Sign in with Google
           </button>
         </div>
-      ) : (
-        <ShareReport sessionId={sessionId} initialShareId={report.shareId ?? null} />
       )}
 
-      {/* Board 1: the big picture */}
-      <Board>
-        <div className="grid grid-cols-1 items-start gap-8 md:grid-cols-[220px_1fr] lg:grid-cols-[220px_1fr_250px]">
-          {overall !== null ? (
-            <div>
-              <ScoreRing value={overall} max={maxScore} caption={isIelts ? "Estimated band" : scoreCaption(overall / maxScore)} />
-              {isIelts && (
-                <p className="mt-1 text-center text-xs text-amber-800">
-                  Practice estimate, not an official IELTS score. Parrot is not affiliated with the IELTS partners.
-                </p>
-              )}
-            </div>
-          ) : (
-            <div />
-          )}
+      <ScoreCard
+        score={overall}
+        max={maxScore}
+        unit={isIelts ? "estimated band" : "out of 10"}
+        headline={report.headline || (overall === null ? "Here’s how you did" : scoreCaption(overall / maxScore))}
+        summary={report.overallSummary}
+        stats={stats}
+        note={isIelts ? ieltsNote : undefined}
+      />
+      {topFix && <TopFixCard fix={topFix} />}
+      {keepDoing.length > 0 && <KeepDoing items={keepDoing} />}
 
-          {report.overallSummary ? (
-            <div className="flex items-start gap-3.5">
-              <Image
-                src="/totapakhi-perched-parrot.png"
-                alt=""
-                width={58}
-                height={58}
-                className="mt-1 h-[58px] w-[58px] shrink-0 rounded-full object-cover shadow-[0_0_0_3px_#FDFCF8,0_0_0_5px_#2E9F9C]"
-              />
-              <RoughBox tail className="flex-1" options={{ stroke: MARKER.teal, strokeWidth: 2, roughness: 1.4 }} delay={300}>
-                <div className="px-[18px] py-4">
-                  <p className="mb-1.5 font-hand text-[22px] font-bold leading-none text-tealbird">Tota says</p>
-                  <p className="text-[15.5px] leading-relaxed text-ink">{report.overallSummary}</p>
-                </div>
-              </RoughBox>
-            </div>
-          ) : (
-            <div />
-          )}
-
-          {allTyped ? (
-            <div className="md:col-span-2 lg:col-span-1">
-              <p className="font-hand text-2xl font-bold leading-none text-ink">Typed answers</p>
-              <p className="mt-1 text-[12.5px] text-stone-muted">
-                Delivery not scored: you typed this session, so pace and filler words weren&apos;t measured. Try it out loud
-                next time to get them.
-              </p>
-            </div>
-          ) : (
-          <div className="grid gap-6 sm:grid-cols-2 md:col-span-2 lg:col-span-1 lg:grid-cols-1">
-            <div>
-              <p className="font-hand text-2xl font-bold leading-none text-ink">Filler words: {report.totalFillerWordCount}</p>
-              {report.totalFillerWordCount > 0 && <FillerTally count={report.totalFillerWordCount} />}
-              <p className="mt-0.5 text-[12.5px] text-stone-muted">
-                {report.totalFillerWordCount <= 5 ? "Nicely clean. Under 6 sounds confident." : "Words like “um” and “like”. Under 6 sounds confident."}
-              </p>
-            </div>
-            {report.avgPace > 0 && (
-              <div>
-                <p className="font-hand text-2xl font-bold leading-none text-ink">Pace: {report.avgPace} wpm</p>
-                <PaceRuler wpm={report.avgPace} />
-                <p className="text-[12.5px] text-stone-muted">
-                  {report.avgPace > 160 ? "A little fast." : report.avgPace < 120 ? "A little slow." : "Right in the zone."} The green zone is 120 to 160.
-                </p>
-              </div>
-            )}
-          </div>
-          )}
+      <section className="rounded-2xl border border-line bg-white px-5 pb-1 pt-5 sm:px-6">
+        <h2 className="text-lg font-semibold text-ink">Your answers</h2>
+        <p className="text-sm text-stone-muted">Open one to see what you said beside a better version.</p>
+        <div className="mt-3">
+          {feedback.map((fb, i) => (
+            <AnswerRow
+              key={i}
+              number={i + 1}
+              label={labelFor(i)}
+              feedback={fb}
+              score={answerScore(fb)}
+              max={maxScore}
+              startOpen={i === weakest}
+              betterTitle={isIelts ? "A band 8 version" : "Try it like this"}
+              showStar={track === "mock-interview"}
+              showCamera={!isIelts}
+              ownStory={track === "mock-interview" || isCommBuilder}
+            />
+          ))}
         </div>
+      </section>
 
-        {isIelts && (
-          <div className="mt-8 flex flex-wrap justify-center gap-x-10 gap-y-3">
-            {IELTS_CRITERIA.map(({ label, key }) => {
-              const vals = feedback.map((f: any) => f[key]).filter((v: any) => typeof v === "number");
-              const avg =
-                report.ieltsBands?.[key] ??
-                (vals.length ? Math.round((vals.reduce((a: number, b: number) => a + b, 0) / vals.length) * 2) / 2 : null);
-              return (
-                <div key={key} className="text-center">
-                  <b className="block font-hand text-3xl leading-none" style={{ color: avg === null ? MARKER.faint : markerFor(avg / 9) }}>
-                    {avg ?? "–"}
-                  </b>
-                  <span className="text-xs text-stone-muted">{label}</span>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {isIelts && (
-          <p className="mx-auto mt-3 max-w-[58ch] text-center text-xs text-stone-muted">
-            Pronunciation is estimated from your transcript, so treat it as a rough guide.
-            {onlyPart ? ` This is a band for Part ${onlyPart} alone; the real test scores all three parts together.` : ""}
-          </p>
-        )}
-
-        <h2 className="mt-9 font-hand text-[32px] font-bold leading-none text-ink">
-          {isIelts ? "Prompt by prompt" : isDebate || isNegotiation ? "Round by round" : "The interview, start to finish"}
-        </h2>
-        <p className="mb-5 mt-1.5 text-[13.5px] text-stone-muted">
-          Each circle is one {unit}. Fuller circles scored higher. Pick one to open it below.
-        </p>
-        <AnswerPath
-          stops={feedback.map((f, i) => ({ label: labelFor(i) || `${unit[0].toUpperCase()}${unit.slice(1)} ${i + 1}`, question: f.questionText, score: answerScore(f), max: maxScore }))}
-          selected={current}
-          onSelect={choose}
-        />
-
-        {(keepDoing.length > 0 || workOnNext.length > 0) && (
-          <div className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-2">
-            {keepDoing.length > 0 && <Sticky title="Keep doing" items={keepDoing} tone="mint" />}
-            {workOnNext.length > 0 && <Sticky title="Work on next" items={workOnNext} tone="yellow" />}
-          </div>
-        )}
-
-        {!hasBodyLanguage && !isIelts && (
-          <p className="mt-8 rounded-2xl border border-dashed border-line bg-white/50 p-4 text-sm text-stone-muted">
-            Turn on your camera next time to get feedback on eye contact, posture and body language.
-          </p>
-        )}
-      </Board>
-
-      {/* Board 2: one answer at a time */}
-      {fb && (
-        <div ref={detailRef} className="scroll-mt-24">
-          <Board>
-            <div className="flex flex-wrap items-start justify-between gap-5">
-              <div className="min-w-0 flex-1">
-                <p className="font-hand text-2xl leading-none text-tealbird">
-                  {`${unit[0].toUpperCase()}${unit.slice(1)} ${current + 1}`}
-                  {labelFor(current) ? ` · ${labelFor(current)}` : ""}
-                </p>
-                <h2 className="mt-1.5 max-w-[32ch] font-serif text-[26px] leading-tight text-ink sm:text-[34px]">{fb.questionText}</h2>
-              </div>
-              <div className="flex flex-wrap gap-5 pt-1.5">
-                {[
-                  score !== null && { v: isIelts ? `Band ${score}` : `${score}/10`, l: isIelts ? "Band" : "Answer score", c: markerFor(score / maxScore) },
-                  fb.speakingPace > 0 && { v: String(fb.speakingPace), l: "Words / min", c: fb.speakingPace > 160 || fb.speakingPace < 120 ? MARKER.beak : MARKER.ink },
-                  fb.inputMode === "typed"
-                    ? { v: "Typed", l: "Delivery not scored", c: MARKER.ink }
-                    : { v: String(fb.fillerWordCount), l: "Filler words", c: fb.fillerWordCount > 3 ? MARKER.beak : MARKER.ink },
-                  !isIelts && eye !== null && { v: `${eye}%`, l: "Eye contact", c: eye >= 70 ? MARKER.moss : eye >= 55 ? MARKER.amber : MARKER.beak },
-                ]
-                  .filter((x): x is { v: string; l: string; c: string } => !!x)
-                  .map((chip, i) => (
-                    <RoughBox key={chip.l} animateKey={current} delay={i * 80} options={{ stroke: MARKER.ink, strokeWidth: 1.4, roughness: 1.6, seed: 50 + i }}>
-                      <div className="min-w-[88px] px-3 py-1.5 text-center">
-                        <b className="block font-hand text-[28px] leading-none" style={{ color: chip.c }}>
-                          {chip.v}
-                        </b>
-                        <span className="text-xs text-stone-muted">{chip.l}</span>
-                      </div>
-                    </RoughBox>
-                  ))}
-              </div>
-            </div>
-
-            {(fb.whatWorked || fb.whatToImprove) && (
-              <div className="mt-6 grid grid-cols-1 gap-3 text-sm leading-relaxed sm:grid-cols-2 sm:gap-8">
-                {fb.whatWorked && (
-                  <p>
-                    <span className="font-hand text-xl font-bold text-moss">Worked: </span>
-                    {fb.whatWorked}
-                  </p>
-                )}
-                {fb.whatToImprove && (
-                  <p>
-                    <span className="font-hand text-xl font-bold text-beak-deep">Fix: </span>
-                    {fb.whatToImprove}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {isIelts && (
-              <div className="mt-6 flex flex-wrap gap-x-8 gap-y-2 text-sm text-stone-muted">
-                {IELTS_CRITERIA.map(({ label, key }) => (
-                  <span key={key}>
-                    {label} <b className="font-hand text-2xl text-ink">{typeof (fb as any)[key] === "number" ? (fb as any)[key] : "–"}</b>
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {showStar && star && <StarChain star={star} animateKey={current} />}
-
-            <div className={`${showStar ? "mt-16" : "mt-10"} grid grid-cols-1 gap-9 lg:grid-cols-[1.15fr_1fr]`}>
-              <div>
-                <p className="mb-2.5 flex items-baseline gap-2.5 font-hand text-[26px] font-bold leading-none text-ink">
-                  What you said
-                  <small className="font-sans text-[12.5px] font-normal text-stone-muted">
-                    {fb.fillerWords?.length ? `${fb.fillerWords.length} filler word${fb.fillerWords.length > 1 ? "s" : ""} circled` : "no filler words"}
-                  </small>
-                </p>
-                <MarkedTranscript key={current} text={fb.answerTranscript} fillerWords={fb.fillerWords} animateKey={current} />
-                {fb.followUpText && (
-                  <div className="mt-6 border-l-[3px] border-line pl-4 text-sm leading-relaxed text-stone-muted">
-                    <span className="font-semibold text-ink">Follow-up:</span> {fb.followUpText}
-                    {fb.followUpTranscript && <span className="mt-1 block text-ink/80">{fb.followUpTranscript}</span>}
-                  </div>
-                )}
-              </div>
-              {fb.rewrittenExample && (
-                <div>
-                  <p className="mb-2.5 font-hand text-[26px] font-bold leading-none text-ink">{isIelts ? "A band 8+ version" : "A stronger version"}</p>
-                  <div className="relative rotate-[.6deg] bg-white px-5 pb-[22px] pt-5 shadow-[0_14px_20px_-16px_rgba(23,34,26,.4)]">
-                    <span aria-hidden="true" className="absolute -top-2.5 left-[18px] h-5 w-16 -rotate-6 bg-tealbird/20" />
-                    <span aria-hidden="true" className="absolute -top-2.5 right-[18px] h-5 w-16 rotate-[5deg] bg-tealbird/20" />
-                    <p className="text-[15px] leading-relaxed text-ink">{fb.rewrittenExample}</p>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {!isIelts && (fb as any).bodyLanguage && (
-              <div className="mt-10">
-                <p className="mb-3 font-hand text-[26px] font-bold leading-none text-ink">On camera for this {unit}</p>
-                <BodyLanguageAnswerPanel data={(fb as any).bodyLanguage} />
-              </div>
-            )}
-
-            {!isIelts && eyeRows.length > 1 && (
-              <div className="mt-10">
-                <p className="font-hand text-[32px] font-bold leading-none text-ink">Eye contact by {unit}</p>
-                <p className="mb-4 mt-1.5 text-[13.5px] text-stone-muted">How much of each {unit} you spent looking at the camera. Aim for 70% or more.</p>
-                <EyeDoodles rows={eyeRows} selected={current} />
-              </div>
-            )}
-
-            <div className="mt-10 flex justify-between gap-3 text-sm font-semibold">
-              <button
-                disabled={current === 0}
-                onClick={() => choose(current - 1)}
-                className="rounded-xl px-4 py-2.5 text-moss hover:bg-moss/10 disabled:invisible"
-              >
-                ← Previous {unit}
-              </button>
-              <button
-                disabled={current === feedback.length - 1}
-                onClick={() => choose(current + 1)}
-                className="rounded-xl px-4 py-2.5 text-moss hover:bg-moss/10 disabled:invisible"
-              >
-                Next {unit} →
-              </button>
-            </div>
-          </Board>
-        </div>
-      )}
-
-      {/* Full camera breakdown stays as its own card under the boards */}
+      {/* IELTS is marked on speech alone, so it has no camera review */}
       {isIelts ? null : report.bodyLanguageReport ? (
-        <BodyLanguageReportCard
-          report={report.bodyLanguageReport}
-          perQuestion={feedback
-            .map((f: any, i: number) => ({ q: i + 1, label: labelFor(i), data: f.bodyLanguage }))
-            .filter((row: any) => row.data)}
-        />
-      ) : (
-        // Older sessions only stored average eye contact and head movement
-        hasBodyLanguage && (
-          <div className="grid grid-cols-2 gap-3">
-            {typeof report.avgEyeContactPercent === "number" && (
-              <Stat
-                label="Eye contact"
-                value={`${report.avgEyeContactPercent}%`}
-                color={report.avgEyeContactPercent >= 70 ? "text-moss" : report.avgEyeContactPercent >= 50 ? "text-amber-800" : "text-beak-deep"}
-              />
-            )}
-            {report.overallMovementScore && (
-              <Stat label="Head movement" value={report.overallMovementScore} color={report.overallMovementScore === "high" ? "text-amber-800" : "text-ink"} />
-            )}
+        <details>
+          <summary className="cursor-pointer rounded-2xl border border-line bg-white px-5 py-4 font-semibold text-ink hover:bg-paper sm:px-6">
+            Eye contact and body language
+          </summary>
+          <div className="mt-3">
+            <BodyLanguageReportCard
+              report={report.bodyLanguageReport}
+              perQuestion={feedback
+                .map((f: any, i: number) => ({ q: i + 1, label: labelFor(i), data: f.bodyLanguage }))
+                .filter((row: any) => row.data)}
+            />
           </div>
-        )
+        </details>
+      ) : hasOldBodyLanguage ? (
+        // Older sessions only stored average eye contact and head movement
+        <div className="grid grid-cols-2 gap-3">
+          {typeof report.avgEyeContactPercent === "number" && (
+            <Stat
+              label="Eye contact"
+              value={`${report.avgEyeContactPercent}%`}
+              color={report.avgEyeContactPercent >= 70 ? "text-moss" : report.avgEyeContactPercent >= 50 ? "text-amber-800" : "text-beak-deep"}
+            />
+          )}
+          {report.overallMovementScore && (
+            <Stat
+              label="Head movement"
+              value={report.overallMovementScore}
+              color={report.overallMovementScore === "high" ? "text-amber-800" : "text-ink"}
+            />
+          )}
+        </div>
+      ) : (
+        <p className="text-center text-sm text-stone-muted">
+          Turn on your camera next time to get feedback on eye contact and posture.
+        </p>
       )}
 
-      <div className="flex justify-center pt-2">
+      <div className="flex flex-col items-center gap-4 pt-4">
         <button
           onClick={() => router.push(isIelts ? "/ielts" : "/mock-interview")}
           className="rounded-2xl bg-moss px-6 py-3.5 text-[15px] font-semibold text-cream transition-colors hover:bg-moss-deep"
         >
           Practice again
         </button>
+        {!isGuest && <ShareReport sessionId={sessionId} initialShareId={report.shareId ?? null} />}
       </div>
     </div>
   );

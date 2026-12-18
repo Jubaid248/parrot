@@ -109,9 +109,18 @@ export function isRepeatRequest(transcript: string): boolean {
 /** About 20 seconds of speech: a Part 3 answer shorter than this hasn't been developed yet. */
 const DEVELOPED_ANSWER_WORDS = 45;
 
-/** In Part 3 the examiner only asks for more when the answer was short. */
-export function needsPart3Probe(transcript: string): boolean {
-  return wordCount(transcript) < DEVELOPED_ANSWER_WORDS;
+/**
+ * In Part 3 the examiner only asks for more when the answer was short, and once per theme.
+ * With two themes of three questions, that keeps Part 3 to eight questions at most.
+ */
+export function needsPart3Probe(
+  transcript: string,
+  details: readonly TurnDetail[],
+  earlier: readonly TurnAnswer[],
+  group: string | undefined
+): boolean {
+  const alreadyProbed = earlier.some((a) => a.followUpText && details[a.questionIndex]?.group === group);
+  return !alreadyProbed && wordCount(transcript) < DEVELOPED_ANSWER_WORDS;
 }
 
 /** A bare "Why?" or "Why not?" sounds abrupt from Tota, so it is never asked on its own. */

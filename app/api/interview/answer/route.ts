@@ -334,8 +334,8 @@ export async function POST(req: NextRequest) {
       const outOfTime = topicTimeIsUp(ieltsDetails, soFar, detail.group);
       if (detail.kind === "cue-card") followUpQuestion = longTurnPrompt(duration, transcript);
       // No probing once the topic's time is up, when there was no answer to probe, or when
-      // the answer was already developed: then the next scripted question follows
-      if (outOfTime || transcript === NO_ANSWER || !needsPart3Probe(transcript)) style = null;
+      // the answer was already developed or this theme has had its follow-up: then the next scripted question follows
+      if (outOfTime || transcript === NO_ANSWER || !needsPart3Probe(transcript, ieltsDetails, earlier, detail.group)) style = null;
     }
 
     if (style) {

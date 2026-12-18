@@ -53,8 +53,9 @@ export default function PrivacyPage() {
         expires after 24 hours.
       </p>
       <p>
-        You can also take each part of one IELTS Speaking test without signing in. To show you your report, we store
-        the questions, your answers as text and the feedback, like any other practice session, and set a cookie with a
+        You can also take one mock interview, and each part of one IELTS Speaking test, without signing in. To run them
+        and show you your report, we store the job description and résumé text you give us, the questions, your answers
+        as text and the feedback, like any other practice session, and set a cookie with a
         random id so only your browser can open them. The cookie lasts 30 days. If you sign in on the same browser,
         those sessions move to your account, where you can delete them. Otherwise they are deleted automatically after
         90 days.

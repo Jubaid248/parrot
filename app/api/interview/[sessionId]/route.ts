@@ -51,6 +51,8 @@ export async function GET(
             totalFillerWordCount: report.totalFillerWordCount,
             avgPace: report.avgPace,
             overallSummary: report.overallSummary,
+            headline: report.headline || null,
+            topFix: report.topFix ?? null,
             overallBand: report.overallBand,
             ieltsBands: report.ieltsBands ?? null,
             avgEyeContactPercent: report.avgEyeContactPercent ?? null,

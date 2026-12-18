@@ -88,7 +88,7 @@ export default function PricingPlans({
           <ul className="mt-6 space-y-2 text-sm text-ink/90">
             <li>✓ {FREE_SESSIONS} practice sessions</li>
             <li>✓ Full feedback report</li>
-            <li>✓ Each IELTS Speaking part once, without signing in</li>
+            <li>✓ One interview and each IELTS part, without signing in</li>
           </ul>
           <div className="mt-auto pt-6">
             <a

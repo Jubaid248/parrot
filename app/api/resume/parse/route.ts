@@ -1,15 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireUser } from "@/lib/auth";
-import { rateLimit } from "@/lib/rateLimit";
+import { currentPractitioner } from "@/lib/auth";
+import { clientIp, guestRateLimit, rateLimit } from "@/lib/rateLimit";
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_PDF_PAGES = 10;
 
 export async function POST(req: NextRequest) {
   try {
-    const user = await requireUser();
-    if (!user.ok) return user.response;
-    const limited = await rateLimit(user.value, "resume");
+    const who = await currentPractitioner();
+    const limited =
+      who && !who.isGuest ? await rateLimit(who.userId, "resume") : await guestRateLimit(clientIp(req.headers), "resume");
     if (limited) return limited;
 
     const formData = await req.formData();

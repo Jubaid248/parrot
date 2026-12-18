@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Model } from "mongoose";
+import type { TopFix } from "@/lib/ai/reportText";
 
 /** Band for each IELTS Speaking criterion, judged over the whole test. */
 export interface IIeltsBands {
@@ -52,6 +53,9 @@ export interface IFeedbackReport extends Document {
   totalFillerWordCount: number;
   avgPace: number;
   overallSummary: string;
+  /** One-line verdict and the most useful change; missing on older reports. */
+  headline?: string;
+  topFix?: TopFix | null;
   overallBand?: number;
   ieltsBands?: IIeltsBands | null;
   avgEyeContactPercent?: number | null;
@@ -111,6 +115,8 @@ const FeedbackReportSchema = new Schema<IFeedbackReport>(
     totalFillerWordCount: { type: Number, default: 0 },
     avgPace: { type: Number, default: 0 },
     overallSummary: { type: String, default: "" },
+    headline: { type: String, default: "" },
+    topFix: { type: Schema.Types.Mixed, default: null },
     overallBand: { type: Number },
     ieltsBands: { type: Schema.Types.Mixed, default: null },
     avgEyeContactPercent: { type: Number, default: null },

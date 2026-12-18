@@ -41,13 +41,16 @@ export type RateLimitKey = keyof typeof limiters;
 
 // Signed-out trial: a few answers per IP per day. Shared networks (a campus, a café)
 // share the budget, which is the trade-off for not asking for an account.
-const guestDaily = limiter("guest:d", 3, "1 d");
 // Across all guests, so one viral post can't spend the whole Groq quota
-const guestGlobal = limiter("guest:all", 300, "1 d");
-// Signed-out IELTS parts: three per visitor, with room for a few people on one network.
-// Each part is a whole session of AI calls, so the overall cap is lower.
-const guestPartDaily = limiter("guest:part:d", 9, "1 d");
-const guestPartGlobal = limiter("guest:part:all", 150, "1 d");
+const guestLimiters = {
+  answer: { perIp: limiter("guest:d", 3, "1 d"), overall: limiter("guest:all", 300, "1 d") },
+  // Whole sessions: room for a few people on one network, with a lower overall cap
+  // because each one is many AI calls
+  "ielts-part": { perIp: limiter("guest:part:d", 9, "1 d"), overall: limiter("guest:part:all", 150, "1 d") },
+  interview: { perIp: limiter("guest:int:d", 5, "1 d"), overall: limiter("guest:int:all", 75, "1 d") },
+  // Reading an uploaded resume uses no AI, only server time
+  resume: { perIp: limiter("guest:cv:d", 15, "1 d"), overall: limiter("guest:cv:all", 500, "1 d") },
+};
 
 /** The visitor's IP as Vercel reports it (first x-forwarded-for entry). */
 export function clientIp(headers: Headers): string {
@@ -55,11 +58,11 @@ export function clientIp(headers: Headers): string {
 }
 
 /**
- * Budget check for guests: one trial answer, or the start of a free IELTS part.
+ * Budget check for guests: a trial answer, a resume upload, or the start of a free session.
  * Returns a response to send back, or null to go ahead.
  */
-export async function guestRateLimit(ip: string, kind: "answer" | "ielts-part" = "answer"): Promise<NextResponse | null> {
-  const [daily, overall] = kind === "answer" ? [guestDaily, guestGlobal] : [guestPartDaily, guestPartGlobal];
+export async function guestRateLimit(ip: string, kind: keyof typeof guestLimiters = "answer"): Promise<NextResponse | null> {
+  const { perIp, overall } = guestLimiters[kind];
   if (failClosed) {
     return NextResponse.json({ error: "The free trial is temporarily unavailable. Sign in to practice." }, { status: 503 });
   }
@@ -69,8 +72,8 @@ export async function guestRateLimit(ip: string, kind: "answer" | "ielts-part" =
       { status: 429 }
     );
   }
-  if (daily) {
-    const { success, reset } = await daily.limit(ip);
+  if (perIp) {
+    const { success, reset } = await perIp.limit(ip);
     if (!success) {
       const retryAfter = Math.max(1, Math.ceil((reset - Date.now()) / 1000));
       return NextResponse.json(

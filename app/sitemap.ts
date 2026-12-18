@@ -2,7 +2,7 @@ import type { MetadataRoute } from "next";
 import { SITE_URL } from "@/lib/site";
 
 // Only pages a signed-out visitor can actually read.
-const PUBLIC_PATHS = ["/", "/ielts", "/try", "/pricing", "/creators", "/privacy", "/terms"];
+const PUBLIC_PATHS = ["/", "/mock-interview", "/ielts", "/try", "/pricing", "/creators", "/privacy", "/terms"];
 
 export default function sitemap(): MetadataRoute.Sitemap {
   const now = new Date();

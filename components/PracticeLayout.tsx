@@ -6,7 +6,7 @@ import { GUEST_COOKIE, guestUserId } from "@/lib/config/guest";
 
 /**
  * Layout for practice and report pages: open to signed-in users and to guests who have
- * started a free IELTS part. The API still checks that the session belongs to them.
+ * started a free interview or IELTS part. The API still checks that the session belongs to them.
  */
 export default async function PracticeLayout({ children }: { children: ReactNode }) {
   if (!guestUserId(cookies().get(GUEST_COOKIE)?.value)) {

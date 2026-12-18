@@ -5,6 +5,7 @@
 
 import { saveFeedbackReport } from "@/lib/store";
 import type { IIeltsBands } from "@/lib/models/FeedbackReport";
+import { FACT_CHECK_PROMPT, NO_INVENTED_FACTS, REPORT_VOICE, maskInventedNumbers, readReportTop, withGap, type TopFix } from "@/lib/ai/reportText";
 import { groqChat, timeLeft, type ChatMessage } from "@/lib/ai/groq";
 import {
   BANNED_TOPIC_PATTERN,
@@ -615,6 +616,10 @@ export async function generateFeedbackReport(track: string, session: any): Promi
   // 2. LLM Call to Groq (wrapped in try/catch)
   let llmFeedbackList: any[] = [];
   let overallSummary = "";
+  let headline = "";
+  let topFix: TopFix | null = null;
+  // Rewritten answers on these tracks are about the person's own experience, so no made-up facts
+  const fromOwnExperience = track === "mock-interview" || track === "communication-builder";
   let ieltsBands: IIeltsBands | null = null;
 
   try {
@@ -670,7 +675,7 @@ export async function generateFeedbackReport(track: string, session: any): Promi
 
     const numAnswers = answers.length;
     const bodyLanguageNote = bodyLanguageReport && !isIelts
-      ? `\n\nSome answers include a "Body language" line measured from the webcam (eye contact, look-aways, reading from notes, blinking, posture, face touching). Mention body language in whatToImprove only when it is a notable problem for that answer, and include one sentence about the candidate's overall body language and eye contact in the overallSummary.`
+      ? `\n\nSome answers include a "Body language" line measured from the webcam (eye contact, look-aways, reading from notes, blinking, posture, face touching). Mention body language in whatToImprove only when it is a notable problem for that answer, and leave it out of the headline, overallSummary and topFix: the report shows it separately.`
       : "";
     const feedbackUserPrompt = isIelts
       ? `You are an IELTS Speaking examiner. Evaluate EACH answer using the 4 official IELTS criteria. Assign REAL, differentiated band scores (1.0–9.0, half bands allowed: 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 8.5, 9.0). DO NOT default all fields to 6.5 — give honest scores that reflect actual response quality. Compute overallBand per answer as the arithmetic mean of its 4 criteria, rounded to nearest 0.5.
@@ -692,16 +697,20 @@ Return ONLY a valid JSON object (no markdown, no code fences):
       "grammaticalRange": <REAL score 1.0-9.0>,
       "pronunciation": <REAL score 1.0-9.0>,
       "overallBand": <mean of above 4, nearest 0.5>,
-      "whatWorked": "<specific praise referencing candidate's own words>",
-      "whatToImprove": "<specific, actionable feedback referencing candidate's own words>",
+      "whatWorked": "<specific praise quoting their own words>",
+      "whatToImprove": "<specific, actionable feedback quoting their own words>",
       "rewrittenExample": "<a high-scoring rewrite of the candidate's own answer>"
     }
   ],
   "criteriaBands": { "fluencyCoherence": <whole band>, "lexicalResource": <whole band>, "grammaticalRange": <whole band>, "pronunciation": <whole band> },
-  "overallSummary": "<2-3 sentence holistic examiner comment on fluency, vocabulary, grammar and how fully the questions were answered; do not mention pronunciation or clarity of speech>"
+  "overallSummary": "<on fluency, vocabulary, grammar and how fully the questions were answered; do not mention pronunciation or clarity of speech>",
+  "headline": "...",
+  "topFix": { "title": "...", "why": "...", "tip": "..." }
 }
 
-The perAnswerFeedback array MUST contain exactly ${numAnswers} object(s), in transcript order. Keep whatWorked and whatToImprove to one sentence each and rewrittenExample under 45 words, spoken naturally and in the length that part calls for. Do not include any text outside the JSON.${bodyLanguageNote}`
+The perAnswerFeedback array MUST contain exactly ${numAnswers} object(s), in transcript order. Keep whatWorked and whatToImprove to one sentence each and rewrittenExample under 45 words, spoken naturally and in the length that part calls for. Do not include any text outside the JSON.
+
+${REPORT_VOICE}`
       : `Evaluate the interview session transcript above. Return ONLY a valid JSON object matching this schema:
 {
   "perAnswerFeedback": [
@@ -710,13 +719,24 @@ The perAnswerFeedback array MUST contain exactly ${numAnswers} object(s), in tra
       "relevanceScore": 90,
       "whatWorked": "...",
       "whatToImprove": "...",
-      "rewrittenExample": "..."
+      "rewrittenExample": "..."${
+        track === "mock-interview"
+          ? `,
+      "starAnalysis": { "situation": "...", "task": "...", "action": "...", "result": "..." }`
+          : ""
+      }
     }
   ],
-  "overallSummary": "..."
+  "headline": "...",
+  "overallSummary": "...",
+  "topFix": { "title": "...", "why": "...", "tip": "..." }
 }
 
-The perAnswerFeedback array MUST contain exactly ${numAnswers} entry/entries, in transcript order. Keep whatWorked and whatToImprove to one or two sentences each. Do not include markdown formatting or extraneous text.${bodyLanguageNote}`;
+The perAnswerFeedback array MUST contain exactly ${numAnswers} entry/entries, in transcript order. Keep whatWorked and whatToImprove to one sentence each and rewrittenExample under 90 words.${
+        track === "mock-interview"
+          ? ' In "starAnalysis", sum up in at most 12 words what they really said for each step, taken only from the transcript and never from your rewrite. Use "" for a step they left out.'
+          : ""
+      } Do not include markdown formatting or extraneous text.${bodyLanguageNote}\n\n${REPORT_VOICE}${fromOwnExperience ? NO_INVENTED_FACTS : ""}`;
 
     const models = await getAvailableModels(apiKey);
     let rawLlmOutput = "";
@@ -738,8 +758,8 @@ The perAnswerFeedback array MUST contain exactly ${numAnswers} entry/entries, in
             json: true,
             temperature: 0.3,
             extra: reasoningFor(model),
-            // A full IELTS test can run to about twenty answers
-            maxTokens: isIelts ? 6000 : 4096,
+            // A full IELTS test can run to about twenty answers, and interviews include a STAR breakdown
+            maxTokens: 6000,
             timeoutMs: 45_000,
             deadline,
           });
@@ -772,6 +792,21 @@ The perAnswerFeedback array MUST contain exactly ${numAnswers} entry/entries, in
         if (parsed && isCompleteFeedback(parsed, numAnswers, isIelts)) {
           llmFeedbackList = parsed.perAnswerFeedback as any[];
           overallSummary = typeof parsed.overallSummary === "string" ? parsed.overallSummary : "";
+          ({ headline, topFix } = readReportTop(parsed));
+          if (fromOwnExperience) {
+            const checked = await checkRewrites(
+              apiKey,
+              perAnswerMetrics.map((m, i) => ({
+                question: m.questionText,
+                said: [m.answerTranscript, m.followUpTranscript].filter(Boolean).join(" "),
+                rewrite: textOrEmpty(llmFeedbackList[i]?.rewrittenExample),
+                advice: textOrEmpty(llmFeedbackList[i]?.whatToImprove),
+              })),
+              session.resumeText,
+              deadline
+            );
+            llmFeedbackList = llmFeedbackList.map((item, i) => ({ ...item, rewrittenExample: checked[i] ?? "" }));
+          }
           if (isIelts) ieltsBands = toIeltsBands(parsed.criteriaBands);
           break;
         }
@@ -807,7 +842,13 @@ The perAnswerFeedback array MUST contain exactly ${numAnswers} entry/entries, in
     const llmItem = llmFeedbackList[idx] || {};
     const whatWorked = textOrEmpty(llmItem.whatWorked);
     const whatToImprove = textOrEmpty(llmItem.whatToImprove);
-    const rewrittenExample = textOrEmpty(llmItem.rewrittenExample);
+    const rewritten = textOrEmpty(llmItem.rewrittenExample);
+    const rewrittenExample = fromOwnExperience
+      ? maskInventedNumbers(
+          rewritten,
+          [metric.questionText, metric.answerTranscript, metric.followUpText, metric.followUpTranscript, session.resumeText].join(" ")
+        )
+      : rewritten;
 
     if (isIeltsTrack) {
       const fluencyCoherence = toBand(llmItem.fluencyCoherence) as number;
@@ -893,6 +934,8 @@ The perAnswerFeedback array MUST contain exactly ${numAnswers} entry/entries, in
     totalFillerWordCount: totalFillerCount,
     avgPace,
     overallSummary,
+    headline,
+    topFix,
     overallBand: computedOverallBand,
     ieltsBands,
     avgEyeContactPercent: bodyLanguageReport ? bodyLanguageReport.stats.eyeContactPercent : avgEyeContactPercent,
@@ -913,6 +956,56 @@ The perAnswerFeedback array MUST contain exactly ${numAnswers} entry/entries, in
     overallMovementScore: report.overallMovementScore ?? overallMovementScore,
     bodyLanguageReport: report.bodyLanguageReport ?? bodyLanguageReport,
   };
+}
+
+// Tried in this order: the small model first, since Groq limits each model separately and the
+// large one has just written the report
+const FACT_CHECK_MODELS = ["openai/gpt-oss-20b", "openai/gpt-oss-120b", "llama-3.3-70b-versatile"];
+
+/**
+ * Takes claims the person never made out of their rewritten answers. If no model can check
+ * them they come back empty: no example is better than one that tells people to say
+ * something untrue in an interview.
+ */
+async function checkRewrites(
+  apiKey: string,
+  items: { question: string; said: string; rewrite: string; advice: string }[],
+  resumeText: string,
+  deadline: number
+): Promise<string[]> {
+  if (!items.some((i) => i.rewrite)) return items.map(() => "");
+  const available = await getAvailableModels(apiKey);
+  for (const model of FACT_CHECK_MODELS.filter((m) => available.includes(m))) {
+    if (timeLeft(deadline) < 4000) break;
+    try {
+      const raw = await groqChat({
+        apiKey,
+        model,
+        label: "feedback-fact-check",
+        json: true,
+        temperature: 0,
+        extra: reasoningFor(model),
+        maxTokens: 3000,
+        timeoutMs: 12_000,
+        deadline,
+        messages: [
+          { role: "system", content: FACT_CHECK_PROMPT },
+          {
+            role: "user",
+            content: `RESUME:\n${resumeText || "N/A"}\n\n${items
+              .map((i, n) => `ITEM ${n + 1}\nQUESTION: ${i.question}\nSAID: ${i.said}\nREWRITE: ${i.rewrite || "(none)"}\nADVICE: ${i.advice}`)
+              .join("\n\n")}`,
+          },
+        ],
+      });
+      const checked = JSON.parse(cleanJsonString(raw))?.items;
+      if (!Array.isArray(checked) || checked.length !== items.length) throw new Error("Wrong number of rewrites");
+      return items.map((i, n) => (i.rewrite ? withGap(textOrEmpty(checked[n]?.rewrite), textOrEmpty(checked[n]?.missing)) : ""));
+    } catch (err) {
+      console.warn(`⚠️ [checkRewrites ${model} failed]:`, err instanceof Error ? err.message.slice(0, 200) : err);
+    }
+  }
+  return items.map(() => "");
 }
 
 /** Thrown when no model produced usable feedback; the end route answers 503 and saves nothing. */
@@ -980,7 +1073,7 @@ function isCompleteFeedback(
   });
 }
 
-function parseFeedbackJson(raw: string): { perAnswerFeedback?: any[]; overallSummary?: string; criteriaBands?: any } | null {
+function parseFeedbackJson(raw: string): { perAnswerFeedback?: any[]; overallSummary?: string; headline?: unknown; topFix?: unknown; criteriaBands?: any } | null {
   try {
     let cleaned = raw.trim();
     cleaned = cleaned.replace(/^```json/i, "").replace(/^```/, "").replace(/```$/, "").trim();

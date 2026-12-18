@@ -4,8 +4,8 @@ import { GUEST_COOKIE, guestUserId } from "@/lib/config/guest";
 
 // Pages that need a signed-in user. API routes check auth themselves so they
 // can answer with JSON instead of a sign-in redirect.
-const PROTECTED_PAGES = ["/mock-interview", "/interview", "/report", "/account", "/admin"];
-// Guests taking a free IELTS part can open these; the API only gives them their own sessions
+const PROTECTED_PAGES = ["/interview", "/report", "/account", "/admin"];
+// Guests taking a free interview or IELTS part can open these; the API only gives them their own sessions
 const GUEST_PAGES = ["/interview", "/report"];
 
 const isUnder = (pathname: string, pages: string[]) => pages.some((p) => pathname === p || pathname.startsWith(`${p}/`));
@@ -20,5 +20,5 @@ export default auth((req) => {
 });
 
 export const config = {
-  matcher: ["/mock-interview/:path*", "/interview/:path*", "/report/:path*", "/account/:path*", "/admin/:path*"],
+  matcher: ["/interview/:path*", "/report/:path*", "/account/:path*", "/admin/:path*"],
 };

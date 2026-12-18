@@ -5,11 +5,12 @@ import { IELTS_BRANCHES, type IeltsBranch } from "@/lib/ielts/examiner";
 
 /**
  * Builds the examiner's script for an IELTS Speaking session (11–14 minutes in full):
- *  - Part 1 (4–5 min): the examiner asks your name, then about three everyday topics.
+ *  - Part 1 (4–5 min): the examiner asks your name, then eight questions on three topics.
  *    The first is always work/study or where you live.
  *  - Part 2 (3–4 min): a task card, one minute to prepare, up to two minutes to speak,
  *    then one or two short questions.
- *  - Part 3 (4–5 min): a discussion of two wider topics linked to the card.
+ *  - Part 3 (4–5 min): a discussion of two wider topics linked to the card, with six to
+ *    eight questions counting follow-ups.
  *
  * As in the real test, more questions are prepared than there is time for, and the
  * examiner moves on when a topic's time is used up (see lib/ielts/examiner.ts).
@@ -66,9 +67,10 @@ function part1Turn(base: TopicBase, question: string, extra: Partial<IeltsQuesti
   };
 }
 
-function topicTurns(topic: IeltsTopic, group: string, lead: string): IeltsQuestionDetail[] {
+/** `picks` are the positions of the topic's questions to ask. */
+function topicTurns(topic: IeltsTopic, group: string, lead: string, picks: number[]): IeltsQuestionDetail[] {
   const base = { topic: topic.topic, topicId: topic.id, group };
-  return topic.questions.map((question, i) => part1Turn(base, question, i === 0 ? { spokenPrefix: lead } : {}));
+  return picks.map((p) => topic.questions[p]).map((question, i) => part1Turn(base, question, i === 0 ? { spokenPrefix: lead } : {}));
 }
 
 function workStudyTurns(group: string, lead: string): IeltsQuestionDetail[] {
@@ -77,11 +79,12 @@ function workStudyTurns(group: string, lead: string): IeltsQuestionDetail[] {
   return [
     part1Turn(base, opener, { spokenPrefix: lead, branchOpener: true }),
     ...IELTS_BRANCHES.flatMap((branch) =>
-      branches[branch].map((question) => part1Turn(base, question, { branch }))
+      branches[branch].slice(0, 1).map((question) => part1Turn(base, question, { branch }))
     ),
   ];
 }
 
+/** Eight questions: two on the opening topic, then three on each everyday topic. */
 function buildPart1({ opening, topics: [topicA, topicB] }: IeltsMockTest, full: boolean): IeltsQuestionDetail[] {
   const lead = `${full ? "Thank you." : "{greeting}."} ${PART1_FRAME} Let's talk about ${opening.topic}.`;
 
@@ -97,9 +100,9 @@ function buildPart1({ opening, topics: [topicA, topicB] }: IeltsMockTest, full: 
 
   return [
     ...(full ? [identity] : []),
-    ...("opener" in opening ? workStudyTurns("p1-a", lead) : topicTurns(opening, "p1-a", lead)),
-    ...topicTurns(topicA, "p1-b", `Let's move on to talk about ${topicA.topic}.`),
-    ...topicTurns(topicB, "p1-c", `Now, let's talk about ${topicB.topic}.`),
+    ...("opener" in opening ? workStudyTurns("p1-a", lead) : topicTurns(opening, "p1-a", lead, [0, 1])),
+    ...topicTurns(topicA, "p1-b", `Let's move on to talk about ${topicA.topic}.`, [0, 1, 2]),
+    ...topicTurns(topicB, "p1-c", `Now, let's talk about ${topicB.topic}.`, [0, 1, 3]),
   ];
 }
 

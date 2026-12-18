@@ -2,7 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { v4 as uuidv4 } from "uuid";
 import { cookies } from "next/headers";
-import { createInterviewSession, ieltsTestHistory } from "@/lib/store";
+import { createInterviewSession, guestInterview, ieltsTestHistory } from "@/lib/store";
 import { currentPractitioner, signInRequired } from "@/lib/auth";
 import { clientIp, guestRateLimit, rateLimit } from "@/lib/rateLimit";
 import { addCredits, spendCredit } from "@/lib/billing/credits";
@@ -37,30 +37,67 @@ function cleanText(value: unknown, max: number): string {
 }
 
 /**
- * A visitor who hasn't signed in: each part of one practice test, once. Coming back to an
- * unfinished part reopens it instead of starting another.
+ * A visitor who hasn't signed in: one mock interview, and each part of one IELTS practice
+ * test once. Coming back to an unfinished one reopens it instead of starting another.
  */
-async function startGuestPart(req: NextRequest, body: any, guestId: string | null): Promise<NextResponse> {
+async function startGuestSession(req: NextRequest, body: any, guestId: string | null): Promise<NextResponse> {
+  const cookieValue = guestId ? guestId.slice("guest:".length) : uuidv4();
+  const create = async (data: Omit<Parameters<typeof createInterviewSession>[0], "sessionId" | "userId">) => {
+    const session = await createInterviewSession({
+      sessionId: uuidv4(),
+      userId: guestUserId(cookieValue) as string,
+      ...data,
+    });
+    cookies().set(GUEST_COOKIE, cookieValue, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/",
+      maxAge: GUEST_COOKIE_MAX_AGE,
+    });
+    return NextResponse.json({ sessionId: session.sessionId });
+  };
+  const alreadyUsed = (what: string) =>
+    NextResponse.json({ error: `You've already taken your free ${what}. Sign in to take more.`, code: "guest_used" }, { status: 403 });
+
+  if (body.track === "mock-interview") {
+    const resumeText = cleanText(body.resumeText, MAX_RESUME_CHARS);
+    const jobDescription = cleanText(body.jobDescription, MAX_JOB_DESCRIPTION_CHARS);
+    if (!resumeText || !jobDescription) {
+      return NextResponse.json({ error: "Add the job description and your resume." }, { status: 400 });
+    }
+    const earlier = guestId ? await guestInterview(guestId) : null;
+    if (earlier?.status === "in_progress") return NextResponse.json({ sessionId: earlier.sessionId });
+    if (earlier) return alreadyUsed("interview");
+    const limited = await guestRateLimit(clientIp(req.headers), "interview");
+    if (limited) return limited;
+
+    const result = await generateInitialQuestions("mock-interview", resumeText, jobDescription);
+    if (result.error || !result.questions) {
+      console.error("[/api/interview/start] Guest questions failed:", result.error);
+      return NextResponse.json({ error: "Failed to start interview session." }, { status: 500 });
+    }
+    return create({
+      jobDescription,
+      resumeText,
+      questions: result.questions,
+      questionDetails: result.details || [],
+      track: "mock-interview",
+    });
+  }
+
   if (body.track !== "ielts-speaking") return signInRequired();
   if (![1, 2, 3].includes(body.part)) return signInRequired("Sign in to take a full test.");
   const part = body.part as IeltsPart;
 
   const earlier = guestId ? (await ieltsTestHistory(guestId)).find((a) => a.parts.includes(part)) : undefined;
   if (earlier?.status === "in_progress") return NextResponse.json({ sessionId: earlier.sessionId });
-  if (earlier) {
-    return NextResponse.json(
-      { error: `You've already taken your free Part ${part}. Sign in to take more tests.`, code: "guest_used" },
-      { status: 403 }
-    );
-  }
+  if (earlier) return alreadyUsed(`Part ${part}`);
   const limited = await guestRateLimit(clientIp(req.headers), "ielts-part");
   if (limited) return limited;
 
-  const cookieValue = guestId ? guestId.slice("guest:".length) : uuidv4();
   const { questions, details } = getIeltsSpeakingSessionQuestions(GUEST_TEST, part);
-  const session = await createInterviewSession({
-    sessionId: uuidv4(),
-    userId: guestUserId(cookieValue) as string,
+  return create({
     jobDescription: "IELTS Speaking Practice Exam",
     resumeText: "N/A",
     questions,
@@ -68,14 +105,6 @@ async function startGuestPart(req: NextRequest, body: any, guestId: string | nul
     track: "ielts-speaking",
     mockTest: GUEST_TEST,
   });
-  cookies().set(GUEST_COOKIE, cookieValue, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: GUEST_COOKIE_MAX_AGE,
-  });
-  return NextResponse.json({ sessionId: session.sessionId });
 }
 
 export async function POST(req: NextRequest) {
@@ -83,7 +112,7 @@ export async function POST(req: NextRequest) {
   let chargedUser: string | null = null;
   try {
     const who = await currentPractitioner();
-    if (!who || who.isGuest) return await startGuestPart(req, await req.json(), who?.userId ?? null);
+    if (!who || who.isGuest) return await startGuestSession(req, await req.json(), who?.userId ?? null);
     const userId = who.userId;
     const limited = await rateLimit(userId, "startHourly", "startDaily");
     if (limited) return limited;

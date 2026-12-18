@@ -399,6 +399,12 @@ export async function ieltsTestHistory(userId: string): Promise<IeltsAttempt[]> 
   });
 }
 
+/** A guest's free mock interview, if they've started one. */
+export async function guestInterview(guestId: string): Promise<{ sessionId: string; status: "in_progress" | "completed" } | null> {
+  const found = (await listSessionsForUser(guestId)).find((s) => s.track === "mock-interview");
+  return found ? { sessionId: found.sessionId, status: found.status } : null;
+}
+
 /** Gives a guest's sessions to the account they signed in with. */
 export async function claimGuestSessions(guestId: string, userId: string): Promise<void> {
   if (await checkMongoConnection()) {

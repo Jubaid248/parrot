@@ -1,9 +1,8 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import rough from "roughjs";
 import type { RoughSVG } from "roughjs/bin/svg";
-import type { Options } from "roughjs/bin/core";
 
 /** Marker colours shared by every whiteboard drawing. */
 export const MARKER = {
@@ -16,11 +15,6 @@ export const MARKER = {
   amber: "#B7791F",
   faint: "#CFC7B4",
 };
-
-/** Green for strong, amber for middling, red for weak. `ratio` is score / max. */
-export function markerFor(ratio: number) {
-  return ratio >= 0.7 ? MARKER.moss : ratio >= 0.6 ? MARKER.amber : MARKER.beak;
-}
 
 const prefersReducedMotion = () =>
   typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -113,41 +107,5 @@ export function RoughCanvas({
       className={`pointer-events-none absolute overflow-visible ${className}`}
       style={{ left: -inset, top: -inset }}
     />
-  );
-}
-
-/** A box with a hand-drawn marker outline around its content. */
-export function RoughBox({
-  children,
-  options,
-  className = "",
-  animateKey,
-  delay = 0,
-  tail,
-}: {
-  children: ReactNode;
-  options: Options;
-  className?: string;
-  animateKey?: unknown;
-  delay?: number;
-  /** Draws a speech-bubble tail on the left edge. */
-  tail?: boolean;
-}) {
-  const key = JSON.stringify(options);
-  return (
-    <div className={`relative ${className}`}>
-      <RoughCanvas
-        inset={6}
-        deps={[key, tail]}
-        animateKey={animateKey}
-        delay={delay}
-        duration={500}
-        draw={(rc, { w, h }, svg) => {
-          svg.appendChild(rc.rectangle(4, 4, w - 8, h - 8, { seed: 11, ...options }));
-          if (tail) svg.appendChild(rc.linearPath([[4, 26], [-14, 34], [4, 42]], { ...options, fill: undefined, seed: 12 }));
-        }}
-      />
-      <div className="relative">{children}</div>
-    </div>
   );
 }
