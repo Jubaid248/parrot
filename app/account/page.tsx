@@ -22,6 +22,8 @@ interface SessionRow {
   parts?: number[];
   /** Number of the IELTS practice test; empty for other tracks and older sessions. */
   mockTest?: number | null;
+  /** A real IELTS test rather than a practice one. */
+  realTest?: boolean;
   createdAt: string;
 }
 
@@ -160,7 +162,7 @@ export default function AccountPage() {
                   <div className="min-w-0">
                     <p className="font-medium text-ink">
                       {TRACK_TITLES[s.track] || "Practice"}
-                      {s.mockTest ? `, Test ${s.mockTest}` : ""}
+                      {s.realTest ? " real test" : s.mockTest ? `, Test ${s.mockTest}` : ""}
                     </p>
                     <p className="text-xs text-stone-muted">
                       {new Date(s.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}

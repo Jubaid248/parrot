@@ -87,6 +87,7 @@ export default function PricingPlans({
           <p className="mt-1 text-xs text-stone-muted">with every new account</p>
           <ul className="mt-6 space-y-2 text-sm text-ink/90">
             <li>✓ {FREE_SESSIONS} practice sessions</li>
+            <li>✓ 1 real IELTS Speaking test</li>
             <li>✓ Full feedback report</li>
             <li>✓ One interview and each IELTS part, without signing in</li>
           </ul>

@@ -9,7 +9,6 @@
 
 export type FollowUpStyle =
   | "interview"
-  | "ielts-part3-probe"
   | "small-talk"
   | "method-probe"
   | "debate-rebuttal"

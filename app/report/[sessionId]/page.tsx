@@ -22,6 +22,7 @@ interface ReportData {
     questionDetails?: any[];
     track?: string;
     mockTest?: number | null;
+    realTest?: boolean;
     status: string;
     createdAt: string;
   };
@@ -160,23 +161,28 @@ export default function ReportPage() {
 
   const context = isDebate ? details[0]?.motion : isNegotiation ? details[0]?.scenarioTitle : null;
 
+  // Back to the same practice test, where earlier attempts are listed
+  const practiceAgainUrl = !isIelts ? "/mock-interview" : data.session.mockTest ? `/ielts/${data.session.mockTest}` : "/ielts";
+
   const header = (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <button
-          onClick={() => router.push(isIelts ? "/ielts" : "/mock-interview")}
+          onClick={() => router.push(practiceAgainUrl)}
           className="inline-flex items-center gap-1.5 text-sm text-stone-muted hover:text-ink transition-colors"
         >
           {isIelts ? "← Practise IELTS Speaking again" : "← Start a new interview"}
         </button>
         <span className="text-xs text-stone-soft">
-          {data.session.mockTest ? `Practice Test ${data.session.mockTest}` : `Session ${sessionId.slice(0, 8)}`}
+          {data.session.realTest ? "Real test" : data.session.mockTest ? `Practice Test ${data.session.mockTest}` : `Session ${sessionId.slice(0, 8)}`}
         </span>
       </div>
       <h1 className="pt-2 font-serif text-4xl font-normal leading-tight text-ink sm:text-5xl">
         {isIelts
           ? onlyPart
             ? `Your Part ${onlyPart} report`
+            : data.session.realTest
+            ? "Your real test report"
             : "Your Speaking report"
           : isDebate
           ? "Your debate report"
@@ -376,7 +382,7 @@ export default function ReportPage() {
 
       <div className="flex flex-col items-center gap-4 pt-4">
         <button
-          onClick={() => router.push(isIelts ? "/ielts" : "/mock-interview")}
+          onClick={() => router.push(practiceAgainUrl)}
           className="rounded-2xl bg-moss px-6 py-3.5 text-[15px] font-semibold text-cream transition-colors hover:bg-moss-deep"
         >
           Practice again

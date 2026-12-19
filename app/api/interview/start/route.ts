@@ -2,14 +2,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { v4 as uuidv4 } from "uuid";
 import { cookies } from "next/headers";
-import { createInterviewSession, guestInterview, ieltsTestHistory } from "@/lib/store";
+import { createInterviewSession, guestInterview, ieltsTestHistory, recentIeltsTopicIds } from "@/lib/store";
 import { currentPractitioner, signInRequired } from "@/lib/auth";
 import { clientIp, guestRateLimit, rateLimit } from "@/lib/rateLimit";
-import { addCredits, spendCredit } from "@/lib/billing/credits";
+import { addCredits, claimFreeRealTest, realTestAccess, returnFreeRealTest, spendCredit } from "@/lib/billing/credits";
 import { generateInitialQuestions } from "@/lib/ai/llm";
 import { getCommunicationBuilderSessionQuestions, QuestionBankItem } from "@/lib/config/questionBank";
 import { getIeltsSpeakingSessionQuestions, type IeltsPart } from "@/lib/config/ieltsQuestionBank";
-import { GUEST_TEST, isTestNumber } from "@/lib/config/ieltsMockTests";
+import { getIeltsMockTest, getRandomIeltsTest } from "@/lib/config/ieltsMockTests";
+import { GUEST_TEST, isTestNumber } from "@/lib/config/ieltsTestList";
 import { GUEST_COOKIE, GUEST_COOKIE_MAX_AGE, guestUserId } from "@/lib/config/guest";
 import { getDebateSessionQuestions } from "@/lib/config/debateBank";
 import { getNegotiationSessionQuestions } from "@/lib/config/negotiationBank";
@@ -22,13 +23,15 @@ const MAX_JOB_DESCRIPTION_CHARS = 10_000;
 
 const SETUP_FREE_TRACKS = ["communication-builder", "ielts-speaking", "debate-practice", "negotiation-practice"];
 
-/** Gives back the credit for a session that never got created. */
-async function refund(userId: string | null) {
-  if (!userId) return;
+type Charge = { userId: string; kind: "credit" | "free-real-test" };
+
+/** Gives back what was taken for a session that never got created. */
+async function refund(charge: Charge | null) {
+  if (!charge) return;
   try {
-    await addCredits(userId, 1);
+    await (charge.kind === "credit" ? addCredits(charge.userId, 1) : returnFreeRealTest(charge.userId));
   } catch (err) {
-    console.error("[/api/interview/start] Couldn't refund a credit:", err);
+    console.error("[/api/interview/start] Couldn't refund a session:", err);
   }
 }
 
@@ -87,7 +90,7 @@ async function startGuestSession(req: NextRequest, body: any, guestId: string | 
   }
 
   if (body.track !== "ielts-speaking") return signInRequired();
-  if (![1, 2, 3].includes(body.part)) return signInRequired("Sign in to take a full test.");
+  if (![1, 2, 3].includes(body.part)) return signInRequired("Sign in to take this test.");
   const part = body.part as IeltsPart;
 
   const earlier = guestId ? (await ieltsTestHistory(guestId)).find((a) => a.parts.includes(part)) : undefined;
@@ -96,7 +99,7 @@ async function startGuestSession(req: NextRequest, body: any, guestId: string | 
   const limited = await guestRateLimit(clientIp(req.headers), "ielts-part");
   if (limited) return limited;
 
-  const { questions, details } = getIeltsSpeakingSessionQuestions(GUEST_TEST, part);
+  const { questions, details } = getIeltsSpeakingSessionQuestions(getIeltsMockTest(GUEST_TEST), part);
   return create({
     jobDescription: "IELTS Speaking Practice Exam",
     resumeText: "N/A",
@@ -108,8 +111,8 @@ async function startGuestSession(req: NextRequest, body: any, guestId: string | 
 }
 
 export async function POST(req: NextRequest) {
-  // Set once a credit is taken, so any failure below gives it back
-  let chargedUser: string | null = null;
+  // Set once a session is paid for, so any failure below gives it back
+  let charge: Charge | null = null;
   try {
     const who = await currentPractitioner();
     if (!who || who.isGuest) return await startGuestSession(req, await req.json(), who?.userId ?? null);
@@ -132,18 +135,35 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (track === "ielts-speaking" && !isTestNumber(body.test)) {
+    // A real IELTS test has random questions; every other IELTS session is a numbered practice test
+    const isRealTest = track === "ielts-speaking" && body.realTest === true;
+    if (track === "ielts-speaking" && !isRealTest && !isTestNumber(body.test)) {
       return NextResponse.json({ error: "Choose one of the practice tests." }, { status: 400 });
     }
 
-    // Every session costs one credit, taken before any AI work starts
-    if (!(await spendCredit(userId))) {
+    if (isRealTest) {
+      // One real test at a time, so an unfinished one is reopened rather than paid for twice
+      const open = (await ieltsTestHistory(userId)).find((a) => a.test === null && a.status === "in_progress");
+      if (open) return NextResponse.json({ sessionId: open.sessionId });
+
+      if (await claimFreeRealTest(userId)) {
+        charge = { userId, kind: "free-real-test" };
+      } else if ((await realTestAccess(userId)) === "buy") {
+        return NextResponse.json(
+          { error: "You've taken your free real test. Buy a session pack to take more.", code: "real_test_used" },
+          { status: 402 }
+        );
+      }
+    }
+
+    // Everything else costs one credit, taken before any AI work starts
+    if (!charge && !(await spendCredit(userId))) {
       return NextResponse.json(
         { error: "You've used all your practice sessions. Get more on the pricing page.", code: "no_credits" },
         { status: 402 }
       );
     }
-    chargedUser = userId;
+    charge ??= { userId, kind: "credit" };
 
     const sessionId = uuidv4();
     let questions: string[] = [];
@@ -155,8 +175,11 @@ export async function POST(req: NextRequest) {
       questions = questionDetails.map((q) => q.promptText);
     } else if (track === "ielts-speaking") {
       // The examiner's script for the full test, or only the part asked for
-      const part = [1, 2, 3].includes(body.part) ? (body.part as IeltsPart) : undefined;
-      const ieltsData = getIeltsSpeakingSessionQuestions(body.test, part);
+      const part = !isRealTest && [1, 2, 3].includes(body.part) ? (body.part as IeltsPart) : undefined;
+      const ieltsData = getIeltsSpeakingSessionQuestions(
+        isRealTest ? getRandomIeltsTest(await recentIeltsTopicIds(userId)) : getIeltsMockTest(body.test),
+        part
+      );
       questions = ieltsData.questions;
       questionDetails = ieltsData.details;
     } else if (track === "debate-practice") {
@@ -173,8 +196,8 @@ export async function POST(req: NextRequest) {
       const result = await generateInitialQuestions(track, resumeText, jobDescription);
 
       if (result.error || !result.questions) {
-        await refund(chargedUser);
-        chargedUser = null;
+        await refund(charge);
+        charge = null;
         return NextResponse.json(
           { error: `Failed to start interview session: ${result.error || "No questions generated"}` },
           { status: 500 }
@@ -204,9 +227,9 @@ export async function POST(req: NextRequest) {
       questions,
       questionDetails,
       track,
-      ...(track === "ielts-speaking" ? { mockTest: body.test } : {}),
+      ...(isRealTest ? { realTest: true } : track === "ielts-speaking" ? { mockTest: body.test } : {}),
     });
-    chargedUser = null; // the session exists, so the credit is spent
+    charge = null; // the session exists, so it is paid for
 
     return NextResponse.json({
       sessionId: session.sessionId,
@@ -217,7 +240,7 @@ export async function POST(req: NextRequest) {
       track: session.track || track,
     });
   } catch (error) {
-    await refund(chargedUser);
+    await refund(charge);
     const errMsg = error instanceof Error ? error.message : String(error);
     console.error("[/api/interview/start] Error:", error);
     return NextResponse.json(

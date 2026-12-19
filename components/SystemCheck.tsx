@@ -10,6 +10,8 @@ interface SystemCheckProps {
   cameraActive: boolean;
   cameraError?: string;
   initialMode?: "practice" | "serious";
+  /** Set when the session can only run one way, so there is nothing to choose. */
+  fixedMode?: "practice" | "serious";
 }
 
 const MODES = {
@@ -33,8 +35,10 @@ export default function SystemCheck({
   cameraActive,
   cameraError,
   initialMode = "practice",
+  fixedMode,
 }: SystemCheckProps) {
-  const [mode, setMode] = useState<"practice" | "serious">(initialMode);
+  const [chosenMode, setMode] = useState<"practice" | "serious">(initialMode);
+  const mode = fixedMode ?? chosenMode;
   const [micActive, setMicActive] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
   const [requesting, setRequesting] = useState(false);
@@ -104,9 +108,16 @@ export default function SystemCheck({
     <div className="mx-auto max-w-lg px-4 py-10 sm:py-16">
       <div className="rounded-[1.75rem] border border-line bg-white px-6 pb-6 pt-8 text-center shadow-[0_30px_60px_-30px_rgba(23,34,26,0.18)] sm:px-8">
         <h1 className="font-serif text-4xl font-normal leading-tight text-ink sm:text-[2.6rem]">Ready when you are</h1>
-        <p className="mt-2 text-sm text-stone-muted">Pick a mode and Tota will take it from there.</p>
+        <p className="mt-2 text-sm text-stone-muted">
+          {fixedMode === "serious"
+            ? "This is a real test: all three parts, run the way an examiner would."
+            : fixedMode
+            ? "Practice at your own pace. Tota asks, you answer when you’re ready."
+            : "Pick a mode and Tota will take it from there."}
+        </p>
 
         {/* Mode switch */}
+        {!fixedMode && (
         <div role="radiogroup" aria-label="Interview mode" className="relative mt-6 grid grid-cols-2 rounded-2xl border border-line bg-cream p-1">
           <span
             aria-hidden="true"
@@ -129,6 +140,7 @@ export default function SystemCheck({
             </button>
           ))}
         </div>
+        )}
 
         {/* What this mode means */}
         <div key={mode} className="mt-4 flex min-h-[30px] flex-wrap justify-center gap-2">

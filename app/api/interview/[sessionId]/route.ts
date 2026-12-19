@@ -30,6 +30,7 @@ export async function GET(
         questionDetails: session.questionDetails,
         track: session.track,
         mockTest: session.mockTest ?? null,
+        realTest: Boolean(session.realTest),
         status: session.status,
         currentQuestionIndex: session.currentQuestionIndex,
         awaitingFollowUp: session.awaitingFollowUp,

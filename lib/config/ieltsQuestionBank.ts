@@ -1,19 +1,15 @@
 import type { ScriptedTurn } from "@/lib/config/sessionScript";
 import { IELTS_WORK_STUDY, type IeltsCueCard, type IeltsTopic } from "@/lib/config/ieltsQuestions";
-import { getIeltsMockTest, type IeltsMockTest } from "@/lib/config/ieltsMockTests";
+import type { IeltsMockTest } from "@/lib/config/ieltsMockTests";
 import { IELTS_BRANCHES, type IeltsBranch } from "@/lib/ielts/examiner";
 
 /**
  * Builds the examiner's script for an IELTS Speaking session (11–14 minutes in full):
- *  - Part 1 (4–5 min): the examiner asks your name, then eight questions on three topics.
- *    The first is always work/study or where you live.
+ *  - Part 1 (4–5 min): the examiner asks your name, then six questions on two topics.
  *  - Part 2 (3–4 min): a task card, one minute to prepare, up to two minutes to speak,
  *    then one or two short questions.
- *  - Part 3 (4–5 min): a discussion of two wider topics linked to the card, with six to
- *    eight questions counting follow-ups.
- *
- * As in the real test, more questions are prepared than there is time for, and the
- * examiner moves on when a topic's time is used up (see lib/ielts/examiner.ts).
+ *  - Part 3 (4–5 min): a discussion of two wider topics linked to the card, with seven
+ *    questions.
  */
 
 export type IeltsPart = 1 | 2 | 3;
@@ -27,9 +23,8 @@ export interface IeltsQuestionDetail extends ScriptedTurn {
   topicId: string;
   question: string;
   bulletPoints?: string[];
-  /** Questions asked as one set; the examiner moves on once the set's time is used up. */
+  /** Questions asked as one set, on one topic. */
   group?: string;
-  groupBudgetSec?: number;
   /** Work/study opener: later turns with a `branch` are only asked if the answer matches. */
   branchOpener?: boolean;
   branch?: IeltsBranch;
@@ -44,11 +39,6 @@ const PART1_FRAME = "Now, in this first part, I'd like to ask you some questions
 const PART2_FRAME =
   "Now I'm going to give you a topic, and I'd like you to talk about it for one to two minutes. Before you talk, you'll have one minute to think about what you're going to say. You can make some notes if you wish. Here's some paper for making notes, and here's your topic.";
 
-// Three Part 1 topics of about 85 seconds and two Part 3 discussions of about 135 seconds
-// keep each part inside its 4–5 minutes
-const PART1_BUDGET_SEC = 85;
-const PART3_BUDGET_SEC = 135;
-
 export function formatCueCard(card: Pick<IeltsCueCard, "mainPrompt" | "bulletPoints">): string {
   return `${card.mainPrompt}\n\nYou should say:\n${card.bulletPoints.map((bp) => `• ${bp}`).join("\n")}`;
 }
@@ -61,33 +51,33 @@ function part1Turn(base: TopicBase, question: string, extra: Partial<IeltsQuesti
     kind: "part1",
     ...base,
     question,
-    groupBudgetSec: PART1_BUDGET_SEC,
     followUpStyle: null,
     ...extra,
   };
 }
 
-/** `picks` are the positions of the topic's questions to ask. */
+/** Three questions on one topic; `picks` are their positions, as some topics have a spare. */
 function topicTurns(topic: IeltsTopic, group: string, lead: string, picks: number[]): IeltsQuestionDetail[] {
   const base = { topic: topic.topic, topicId: topic.id, group };
-  return picks.map((p) => topic.questions[p]).map((question, i) => part1Turn(base, question, i === 0 ? { spokenPrefix: lead } : {}));
+  return picks
+    .map((p) => topic.questions[p])
+    .map((question, i) => part1Turn(base, question, i === 0 ? { spokenPrefix: lead } : {}));
 }
 
+/** "Do you work, or are you a student?", then two questions that fit the answer. */
 function workStudyTurns(group: string, lead: string): IeltsQuestionDetail[] {
   const { id, topic, opener, ...branches } = IELTS_WORK_STUDY;
   const base = { topic, topicId: id, group };
   return [
     part1Turn(base, opener, { spokenPrefix: lead, branchOpener: true }),
     ...IELTS_BRANCHES.flatMap((branch) =>
-      branches[branch].slice(0, 1).map((question) => part1Turn(base, question, { branch }))
+      branches[branch].slice(0, 2).map((question) => part1Turn(base, question, { branch }))
     ),
   ];
 }
 
-/** Eight questions: two on the opening topic, then three on each everyday topic. */
-function buildPart1({ opening, topics: [topicA, topicB] }: IeltsMockTest, full: boolean): IeltsQuestionDetail[] {
-  const lead = `${full ? "Thank you." : "{greeting}."} ${PART1_FRAME} Let's talk about ${opening.topic}.`;
-
+/** Six questions: three on each of two topics. */
+function buildPart1({ topics }: IeltsMockTest, full: boolean): IeltsQuestionDetail[] {
   const identity: IeltsQuestionDetail = {
     part: 1,
     kind: "identity",
@@ -100,9 +90,15 @@ function buildPart1({ opening, topics: [topicA, topicB] }: IeltsMockTest, full: 
 
   return [
     ...(full ? [identity] : []),
-    ...("opener" in opening ? workStudyTurns("p1-a", lead) : topicTurns(opening, "p1-a", lead, [0, 1])),
-    ...topicTurns(topicA, "p1-b", `Let's move on to talk about ${topicA.topic}.`, [0, 1, 2]),
-    ...topicTurns(topicB, "p1-c", `Now, let's talk about ${topicB.topic}.`, [0, 1, 3]),
+    ...topics.flatMap((topic, i) => {
+      const group = `p1-${i}`;
+      const lead =
+        i === 0
+          ? `${full ? "Thank you." : "{greeting}."} ${PART1_FRAME} Let's talk about ${topic.topic}.`
+          : `Now, let's talk about ${topic.topic}.`;
+      // The second topic ends on its last question, which is often about an imagined situation
+      return "opener" in topic ? workStudyTurns(group, lead) : topicTurns(topic, group, lead, i === 0 ? [0, 1, 2] : [0, 1, topic.questions.length - 1]);
+    }),
   ];
 }
 
@@ -137,21 +133,18 @@ function buildPart3(card: IeltsCueCard, full: boolean): IeltsQuestionDetail[] {
         topicId: card.id,
         question,
         group: `p3-${themeIdx}`,
-        groupBudgetSec: PART3_BUDGET_SEC,
         ...(i === 0 ? { spokenPrefix: lead } : {}),
-        // A short answer to the first two gets one follow-up; a developed one moves straight on
-        followUpStyle: i < 2 ? "ielts-part3-probe" : null,
+        followUpStyle: null,
       })
     );
   });
 }
 
-/** Builds an IELTS Speaking session from a numbered practice test: the full test, or a single part. */
+/** Builds the examiner's script for a test: all three parts, or a single one. */
 export function getIeltsSpeakingSessionQuestions(
-  testNumber: number,
+  test: IeltsMockTest,
   part?: IeltsPart
 ): { questions: string[]; details: IeltsQuestionDetail[] } {
-  const test = getIeltsMockTest(testNumber);
   const full = part === undefined;
 
   const details: IeltsQuestionDetail[] = [

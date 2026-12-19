@@ -16,7 +16,7 @@ import { rateLimit } from "@/lib/rateLimit";
 import { classifyWorkStudy, generateFollowUp, rephraseQuestion } from "@/lib/ai/llm";
 import { detectMetaRequest, interviewTransition, pickLine } from "@/lib/conversation/metaRequests";
 import type { FollowUpStyle } from "@/lib/config/sessionScript";
-import { MAX_REPEATS, NO_ANSWER, detectBranch, isBareWhy, longTurnPrompt, needsPart3Probe, nextIeltsIndex, topicTimeIsUp } from "@/lib/ielts/examiner";
+import { MAX_REPEATS, NO_ANSWER, detectBranch, longTurnPrompt, nextIeltsIndex } from "@/lib/ielts/examiner";
 
 /**
  * Which follow-up (if any) Tota asks after a main answer. Scripted tracks set
@@ -24,8 +24,9 @@ import { MAX_REPEATS, NO_ANSWER, detectBranch, isBareWhy, longTurnPrompt, needsP
  * except the opening introduction, which sets followUpStyle to null.
  */
 function resolveFollowUpStyle(track: string, detail: any): FollowUpStyle | null {
-  if (detail && "followUpStyle" in detail) return detail.followUpStyle ?? null;
+  // The IELTS examiner only asks the scripted questions
   if (track === "ielts-speaking") return null;
+  if (detail && "followUpStyle" in detail) return detail.followUpStyle ?? null;
   return "interview";
 }
 
@@ -322,21 +323,10 @@ export async function POST(req: NextRequest) {
       return advance(questionText);
     }
 
-    let style = resolveFollowUpStyle(effectiveTrack, detail);
+    const style = resolveFollowUpStyle(effectiveTrack, detail);
 
     let followUpQuestion: string | null = null;
-    if (isIelts && detail) {
-      const earlier = await getAnswersForSession(sessionId);
-      const soFar = [
-        ...earlier,
-        { questionIndex: idx, answerTranscript: transcript, audioDuration: duration },
-      ];
-      const outOfTime = topicTimeIsUp(ieltsDetails, soFar, detail.group);
-      if (detail.kind === "cue-card") followUpQuestion = longTurnPrompt(duration, transcript);
-      // No probing once the topic's time is up, when there was no answer to probe, or when
-      // the answer was already developed or this theme has had its follow-up: then the next scripted question follows
-      if (outOfTime || transcript === NO_ANSWER || !needsPart3Probe(transcript, ieltsDetails, earlier, detail.group)) style = null;
-    }
+    if (isIelts && detail?.kind === "cue-card") followUpQuestion = longTurnPrompt(duration, transcript);
 
     if (style) {
       // Mock interviews also give the interviewer the CV and JD so it can verify claims
@@ -348,7 +338,7 @@ export async function POST(req: NextRequest) {
           : {}),
       });
       if (result.followUpQuestion) {
-        if (!isIelts || !isBareWhy(result.followUpQuestion)) followUpQuestion = result.followUpQuestion;
+        followUpQuestion = result.followUpQuestion;
       } else {
         // Keep the conversation moving rather than stopping the session on an LLM hiccup
         console.warn("[Answer API] Follow-up generation failed, moving on:", result.error);

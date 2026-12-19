@@ -7,9 +7,9 @@ import { FREE_SESSIONS } from "./plans";
 // Local-development fallback when MongoDB isn't running (production always uses Mongo)
 declare global {
   // eslint-disable-next-line no-var
-  var billingMemory: { wallets: Map<string, number>; payments: Map<string, any> } | undefined;
+  var billingMemory: { wallets: Map<string, number>; payments: Map<string, any>; freeRealTests?: Set<string> } | undefined;
 }
-const memory = (global.billingMemory ??= { wallets: new Map(), payments: new Map() });
+const memory: NonNullable<typeof global.billingMemory> = (global.billingMemory ??= { wallets: new Map(), payments: new Map() });
 
 export function isDuplicateKey(err: unknown): boolean {
   return (err as { code?: number })?.code === 11000;
@@ -60,6 +60,51 @@ export async function addCredits(userId: string, credits: number): Promise<void>
     return;
   }
   memory.wallets.set(userId, (await getBalance(userId)) + credits);
+}
+
+const memoryFreeRealTests = (memory.freeRealTests ??= new Set<string>());
+
+/**
+ * Claims the account's one free real IELTS test. The check and the claim are one database
+ * step, so two starts at once can't both be free. Returns false when it was already used.
+ */
+export async function claimFreeRealTest(userId: string): Promise<boolean> {
+  if (await checkMongoConnection()) {
+    await ensureWallet(userId);
+    const res = await Wallet.updateOne({ userId, freeRealTestUsed: { $ne: true } }, { $set: { freeRealTestUsed: true } });
+    return res.modifiedCount === 1;
+  }
+  if (memoryFreeRealTests.has(userId)) return false;
+  memoryFreeRealTests.add(userId);
+  return true;
+}
+
+/** Gives the free real test back when it couldn't be started after all. */
+export async function returnFreeRealTest(userId: string): Promise<void> {
+  if (await checkMongoConnection()) {
+    await Wallet.updateOne({ userId }, { $set: { freeRealTestUsed: false } });
+    return;
+  }
+  memoryFreeRealTests.delete(userId);
+}
+
+async function hasPaid(userId: string): Promise<boolean> {
+  if (await checkMongoConnection()) return Boolean(await Payment.exists({ userId, status: "paid" }));
+  return Array.from(memory.payments.values()).some((p) => p.userId === userId && p.status === "paid");
+}
+
+/**
+ * What a real IELTS test costs this account: the first is free, later ones use a session,
+ * and they are only open to people who have bought sessions.
+ */
+export type RealTestAccess = "free" | "session" | "buy";
+
+export async function realTestAccess(userId: string): Promise<RealTestAccess> {
+  const used = (await checkMongoConnection())
+    ? Boolean((await Wallet.findOne({ userId }).select("freeRealTestUsed").lean())?.freeRealTestUsed)
+    : memoryFreeRealTests.has(userId);
+  if (!used) return "free";
+  return (await hasPaid(userId)) ? "session" : "buy";
 }
 
 export type NewPayment = Pick<IPayment, "orderId" | "userId" | "planId" | "region" | "currency" | "amount" | "credits" | "provider">;

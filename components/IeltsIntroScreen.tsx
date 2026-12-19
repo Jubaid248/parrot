@@ -13,7 +13,7 @@ const PARTS = [
     part: 1,
     title: "Introduction and interview",
     time: "4–5 minutes",
-    body: "Questions about you and three everyday topics. Two or three sentences is a full answer. Add a reason or an example without waiting to be asked.",
+    body: "Questions about you and two everyday topics. Two or three sentences is a full answer. Add a reason or an example without waiting to be asked.",
   },
   {
     part: 2,
@@ -25,7 +25,7 @@ const PARTS = [
     part: 3,
     title: "Discussion",
     time: "4–5 minutes",
-    body: "Wider questions on the card's theme. Talk about people and society in general, give reasons, and expect a follow-up question if an answer is short.",
+    body: "Wider questions on the card's theme. Talk about people and society in general, and give reasons.",
   },
 ];
 

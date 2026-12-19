@@ -76,6 +76,7 @@ export async function createInterviewSession(data: {
   questionDetails?: any[];
   track?: string;
   mockTest?: number;
+  realTest?: boolean;
 }): Promise<any> {
   const useMongo = await checkMongoConnection();
   if (useMongo) {
@@ -355,34 +356,51 @@ function partsOf(details: any): number[] {
   return Array.from(new Set(details.map((d) => d?.part).filter((p): p is number => typeof p === "number")));
 }
 
+/** Topics and cards from the user's last few IELTS sessions, so a real test feels new. */
+export async function recentIeltsTopicIds(userId: string): Promise<string[]> {
+  const sessions: any[] = (await checkMongoConnection())
+    ? await InterviewSession.find({ userId, track: "ielts-speaking" })
+        .sort({ createdAt: -1 })
+        .limit(10)
+        .select("questionDetails.topicId")
+        .lean()
+    : Array.from(memorySessions.values())
+        .filter((s) => s.userId === userId && s.track === "ielts-speaking")
+        .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))
+        .slice(0, 10);
+  const ids = sessions.flatMap((s) => (Array.isArray(s.questionDetails) ? s.questionDetails.map((d: any) => d?.topicId) : []));
+  return Array.from(new Set(ids.filter((id): id is string => typeof id === "string")));
+}
+
 export interface IeltsAttempt {
   sessionId: string;
-  /** Number of the practice test. */
-  test: number;
+  /** Number of the practice test, or null for a real test. */
+  test: number | null;
   /** The parts it covered: all three for a full test. */
   parts: number[];
   status: "in_progress" | "completed";
   /** Estimated band, once there is a report. */
   band: number | null;
+  createdAt: string;
 }
 
-/** The user's attempts at the numbered IELTS tests, newest first. */
+/** The user's real tests and their attempts at the numbered practice tests, newest first. */
 export async function ieltsTestHistory(userId: string): Promise<IeltsAttempt[]> {
   const useMongo = await checkMongoConnection();
   let sessions: any[];
   let reports: any[];
   if (useMongo) {
-    sessions = await InterviewSession.find({ userId, track: "ielts-speaking", mockTest: { $ne: null } })
+    sessions = await InterviewSession.find({ userId, track: "ielts-speaking", $or: [{ mockTest: { $ne: null } }, { realTest: true }] })
       .sort({ createdAt: -1 })
       .limit(300)
-      .select("sessionId mockTest status questionDetails.part")
+      .select("sessionId mockTest status questionDetails.part createdAt")
       .lean();
     reports = await FeedbackReport.find({ sessionId: { $in: sessions.map((s) => s.sessionId) } })
       .select("sessionId overallBand perAnswerFeedback.overallBand")
       .lean();
   } else {
     sessions = Array.from(memorySessions.values())
-      .filter((s) => s.userId === userId && s.track === "ielts-speaking" && s.mockTest)
+      .filter((s) => s.userId === userId && s.track === "ielts-speaking" && (s.mockTest || s.realTest))
       .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
     reports = sessions.map((s) => memoryReports.get(s.sessionId)).filter(Boolean);
   }
@@ -391,10 +409,11 @@ export async function ieltsTestHistory(userId: string): Promise<IeltsAttempt[]> 
     const report = reportBySession.get(s.sessionId);
     return {
       sessionId: s.sessionId,
-      test: s.mockTest,
+      test: s.mockTest ?? null,
       parts: partsOf(s.questionDetails),
       status: s.status,
       band: report ? overallScore(report, true) : null,
+      createdAt: new Date(s.createdAt).toISOString(),
     };
   });
 }
@@ -474,13 +493,14 @@ export async function listSessionsForUser(userId: string): Promise<any[]> {
     questionCount: s.questions?.length ?? 0,
     parts: partsOf(s.questionDetails),
     mockTest: s.mockTest ?? null,
+    realTest: Boolean(s.realTest),
     createdAt: s.createdAt,
   });
   if (useMongo) {
     const sessions = await InterviewSession.find({ userId })
       .sort({ createdAt: -1 })
       .limit(100)
-      .select("sessionId track status questions questionDetails.part mockTest createdAt")
+      .select("sessionId track status questions questionDetails.part mockTest realTest createdAt")
       .lean();
     return sessions.map(fields);
   }

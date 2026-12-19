@@ -10,8 +10,6 @@ export const IELTS_BRANCHES: readonly IeltsBranch[] = ["work", "study", "graduat
 interface TurnDetail {
   part?: number;
   kind?: string;
-  group?: string;
-  groupBudgetSec?: number;
   branchOpener?: boolean;
   branch?: string;
   onlyAfterShortTurn?: boolean;
@@ -27,10 +25,6 @@ interface TurnAnswer {
   followUpAudioDuration?: number | null;
 }
 
-/** Roughly how long the examiner takes to ask each question. */
-const EXAMINER_TURN_SEC = 5;
-/** Every topic gets at least this many questions, however long the answers are. */
-const MIN_QUESTIONS_PER_GROUP = 2;
 /** A long turn under this many seconds earns a prompt to say more. */
 const SHORT_LONG_TURN_SEC = 45;
 /** With a long turn under this, there's time for a second rounding-off question. */
@@ -75,7 +69,8 @@ export function turnLimits(kind: string | undefined, isFollowUp = false): TurnLi
       if (isFollowUp) return { maxSeconds: 75, silenceMs: 4000, noSpeechSeconds: 20 };
       return { maxSeconds: 120, silenceMs: 6000, noSpeechSeconds: 30 };
     case "part3":
-      return { maxSeconds: 80, silenceMs: 3000, noSpeechSeconds: 20 };
+      // Seven answers of up to a minute keep Part 3 close to its five minutes
+      return { maxSeconds: 60, silenceMs: 3000, noSpeechSeconds: 20 };
     case "identity":
       return { maxSeconds: 15, silenceMs: 1500, noSpeechSeconds: 12 };
     default:
@@ -105,28 +100,6 @@ export function isRepeatRequest(transcript: string): boolean {
 }
 
 // ─── Following up ───────────────────────────────────────────────────────────
-
-/** About 20 seconds of speech: a Part 3 answer shorter than this hasn't been developed yet. */
-const DEVELOPED_ANSWER_WORDS = 45;
-
-/**
- * In Part 3 the examiner only asks for more when the answer was short, and once per theme.
- * With two themes of three questions, that keeps Part 3 to eight questions at most.
- */
-export function needsPart3Probe(
-  transcript: string,
-  details: readonly TurnDetail[],
-  earlier: readonly TurnAnswer[],
-  group: string | undefined
-): boolean {
-  const alreadyProbed = earlier.some((a) => a.followUpText && details[a.questionIndex]?.group === group);
-  return !alreadyProbed && wordCount(transcript) < DEVELOPED_ANSWER_WORDS;
-}
-
-/** A bare "Why?" or "Why not?" sounds abrupt from Tota, so it is never asked on its own. */
-export function isBareWhy(text: string | null | undefined): boolean {
-  return /^\W*(and |but |so )?why( not| is that| so)?\W*$/i.test(text ?? "");
-}
 
 /** After a very short long turn, the examiner encourages the candidate to keep going. */
 export function longTurnPrompt(durationSec: number, transcript: string): string | null {
@@ -164,27 +137,9 @@ export function detectBranch(transcript: string): IeltsBranch {
   return !notWorking && /\bwork\b/.test(text) ? "work" : "other";
 }
 
-function groupUsage(details: readonly TurnDetail[], answers: readonly TurnAnswer[], group: string) {
-  let seconds = 0;
-  let asked = 0;
-  for (const a of answers) {
-    if (details[a.questionIndex]?.group !== group) continue;
-    asked += 1;
-    seconds += (a.audioDuration ?? 0) + EXAMINER_TURN_SEC;
-    if (a.followUpText) seconds += (a.followUpAudioDuration ?? 0) + EXAMINER_TURN_SEC;
-  }
-  return { seconds, asked };
-}
-
-/** True when a topic's time is gone, so the latest answer shouldn't be pushed any further. */
-export function topicTimeIsUp(details: readonly TurnDetail[], answers: readonly TurnAnswer[], group: string | undefined): boolean {
-  const budget = group ? details.find((d) => d.group === group)?.groupBudgetSec : undefined;
-  return Boolean(group && budget && groupUsage(details, answers, group).seconds >= budget);
-}
-
 /**
  * The next question to ask after `index`, skipping the work/study questions that don't
- * apply, topics whose time is up, and the spare rounding-off question. Returns
+ * apply and the spare rounding-off question. Returns
  * `details.length` when the test is over. `answers` must include the latest answer.
  */
 export function nextIeltsIndex(details: readonly TurnDetail[], answers: readonly TurnAnswer[], index: number): number {
@@ -199,13 +154,6 @@ export function nextIeltsIndex(details: readonly TurnDetail[], answers: readonly
   for (let i = index + 1; i < details.length; i++) {
     const d = details[i];
     if (d.branch && d.branch !== branch) continue;
-    if (
-      d.group &&
-      topicTimeIsUp(details, answers, d.group) &&
-      groupUsage(details, answers, d.group).asked >= MIN_QUESTIONS_PER_GROUP
-    ) {
-      continue;
-    }
     if (d.onlyAfterShortTurn && longTurnSec >= ROOM_FOR_SECOND_QUESTION_SEC) continue;
     return i;
   }

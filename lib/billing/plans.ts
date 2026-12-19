@@ -23,7 +23,7 @@ export const PLANS: Plan[] = [
     name: "Starter",
     credits: 10,
     blurb: "A few rounds before one interview or test.",
-    features: ["10 practice sessions", "Full feedback report every time", "Every track: interview, IELTS, debate and more"],
+    features: ["10 sessions, for practice or real tests", "Full feedback report every time", "Every track: interview, IELTS, debate and more"],
     price: { bd: 199, intl: 4.99 },
   },
   {
@@ -31,7 +31,7 @@ export const PLANS: Plan[] = [
     name: "Pro",
     credits: 40,
     blurb: "Steady practice over a few weeks.",
-    features: ["40 practice sessions", "Full feedback report every time", "Progress trends across sessions", "Lowest price per session"],
+    features: ["40 sessions, for practice or real tests", "Full feedback report every time", "Progress trends across sessions", "Lowest price per session"],
     highlight: true,
     price: { bd: 499, intl: 12 },
   },

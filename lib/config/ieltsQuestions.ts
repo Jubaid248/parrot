@@ -7,10 +7,11 @@
  *    separate "Why?" afterwards.
  *  - Part 2: a task card with three points and a final "and explain" line, then one or
  *    two short rounding-off questions.
- *  - Part 3: two discussion topics linked to the card, three questions each, moving from
+ *  - Part 3: two discussion topics linked to the card, seven questions in all, moving from
  *    describing, to comparing or judging, to speculating or arguing a view.
  *
- * lib/config/ieltsMockTests.ts arranges these into the numbered practice tests.
+ * lib/config/ieltsTestList.ts arranges these, and the ones in ieltsTopicTests.ts, into the
+ * numbered practice tests.
  */
 
 export interface IeltsTopic {
@@ -23,8 +24,8 @@ export interface IeltsTopic {
 export interface IeltsPart3Theme {
   /** Lowercase so it reads naturally in "Let's consider first of all ..." */
   theme: string;
-  /** In order: describe, then compare or judge, then speculate. */
-  questions: [string, string, string];
+  /** Four for the first theme and three for the second, from describing to speculating. */
+  questions: string[];
 }
 
 export interface IeltsCueCard {
@@ -39,7 +40,7 @@ export interface IeltsCueCard {
   part3Themes: [IeltsPart3Theme, IeltsPart3Theme];
 }
 
-// ─── Part 1: opening topic ──────────────────────────────────────────────────
+// ─── Part 1: work or studies ──────────────────────────────────────────────────
 
 export const IELTS_WORK_STUDY = {
   id: "work-study",
@@ -66,39 +67,6 @@ export const IELTS_WORK_STUDY = {
     "What kind of work would you like to do in the future?",
   ],
 };
-
-export const IELTS_FRAME_TOPICS: IeltsTopic[] = [
-  {
-    id: "grew-up",
-    topic: "the place where you grew up",
-    questions: [
-      "What kind of place did you grow up in?",
-      "What did you like doing there when you were a child?",
-      "What jobs do people there usually do?",
-      "How often do you go back there now?",
-    ],
-  },
-  {
-    id: "home",
-    topic: "the home you live in now",
-    questions: [
-      "What kind of home do you live in?",
-      "How long have you lived there?",
-      "Which room do you spend most of your time in?",
-      "What would you change about your home if you could?",
-    ],
-  },
-  {
-    id: "area",
-    topic: "the area you live in",
-    questions: [
-      "What's the area you live in like?",
-      "What do people in your area usually do at weekends?",
-      "How easy is it to travel around your area?",
-      "Would you say it's a good area for young people to live in?",
-    ],
-  },
-];
 
 // ─── Part 1: everyday topics ────────────────────────────────────────────────
 
@@ -521,6 +489,7 @@ export const IELTS_CUE_CARDS: IeltsCueCard[] = [
         questions: [
           "What kinds of things do young people usually ask their parents for advice about?",
           "Is it better to ask a friend or a professional for advice about a serious problem?",
+          "How is the advice parents give today different from the advice their own parents gave them?",
           "Why do you think some people find it hard to follow advice, even when they know it is good?",
         ],
       },
@@ -547,6 +516,7 @@ export const IELTS_CUE_CARDS: IeltsCueCard[] = [
         questions: [
           "What are the most popular ways of relaxing in your country?",
           "Do older and younger people like to relax in different ways?",
+          "Is it possible to relax properly while using a phone or computer?",
           "Do you think people will have more free time in the future than they do now?",
         ],
       },
@@ -573,6 +543,7 @@ export const IELTS_CUE_CARDS: IeltsCueCard[] = [
         questions: [
           "What sorts of mistakes do children often make at school?",
           "Should parents let children make their own mistakes, or try to prevent them?",
+          "How should adults react when a child makes a mistake?",
           "Do you think schools put too much pressure on children to get everything right?",
         ],
       },
@@ -599,6 +570,7 @@ export const IELTS_CUE_CARDS: IeltsCueCard[] = [
         questions: [
           "What kinds of things do families in your country like to keep?",
           "Why do some people find it difficult to throw things away?",
+          "Is it wasteful to keep things that nobody uses?",
           "Do you think people will value physical objects less as more things become digital?",
         ],
       },
@@ -625,6 +597,7 @@ export const IELTS_CUE_CARDS: IeltsCueCard[] = [
         questions: [
           "What practical skills do children usually learn from their families?",
           "Which are more useful in adult life, practical skills or academic knowledge?",
+          "Should schools spend more time teaching practical skills?",
           "Are there any practical skills that people may no longer need in the future?",
         ],
       },
@@ -651,6 +624,7 @@ export const IELTS_CUE_CARDS: IeltsCueCard[] = [
         questions: [
           "What types of home are most popular in your country?",
           "What are the advantages of living in a tall apartment building compared with a house?",
+          "Is it better for young people to rent a home or to buy one?",
           "How do you think people's homes will be different in fifty years' time?",
         ],
       },
@@ -677,6 +651,7 @@ export const IELTS_CUE_CARDS: IeltsCueCard[] = [
         questions: [
           "In what kinds of jobs is teamwork particularly important?",
           "What are the disadvantages of working in a team rather than alone?",
+          "What can a group do when two of its members strongly disagree?",
           "Will working from home change the way people work together in the future?",
         ],
       },
@@ -703,6 +678,7 @@ export const IELTS_CUE_CARDS: IeltsCueCard[] = [
         questions: [
           "Why do people in your country usually travel long distances?",
           "Do people learn more from travelling than from reading about other places?",
+          "Do people today travel too quickly to understand the places they visit?",
           "How might people's reasons for travelling change in the future?",
         ],
       },
@@ -729,6 +705,7 @@ export const IELTS_CUE_CARDS: IeltsCueCard[] = [
         questions: [
           "What everyday tasks do people now use technology for?",
           "Has technology made people's lives simpler or more complicated?",
+          "How do people cope when the technology they depend on stops working?",
           "Are there any areas of life where technology should not be used?",
         ],
       },
@@ -755,6 +732,7 @@ export const IELTS_CUE_CARDS: IeltsCueCard[] = [
         questions: [
           "What events do families in your country usually celebrate together?",
           "Are family celebrations as important now as they were in the past?",
+          "How are celebrations in cities different from celebrations in villages?",
           "Do you think people spend too much money on events such as weddings?",
         ],
       },
@@ -781,6 +759,7 @@ export const IELTS_CUE_CARDS: IeltsCueCard[] = [
         questions: [
           "What important decisions do young people have to make when they leave school?",
           "At what age are people ready to make important decisions by themselves?",
+          "How much influence should parents have on their children's decisions?",
           "Some people say that young people today have too many choices. Do you agree?",
         ],
       },
@@ -807,6 +786,7 @@ export const IELTS_CUE_CARDS: IeltsCueCard[] = [
         questions: [
           "In what ways do people use animals in your country?",
           "Is it better for children to learn about animals in a zoo or from films?",
+          "Why do some people treat their pets like members of the family?",
           "Do you think people's attitudes to animals will change in the future?",
         ],
       },
@@ -833,6 +813,7 @@ export const IELTS_CUE_CARDS: IeltsCueCard[] = [
         questions: [
           "Where do people usually make new friends in your country?",
           "Is it harder for adults than for children to make friends?",
+          "What can make a long friendship come to an end?",
           "Can a friendship that exists only online be as strong as one in real life?",
         ],
       },
@@ -859,6 +840,7 @@ export const IELTS_CUE_CARDS: IeltsCueCard[] = [
         questions: [
           "In what situations do people often have to wait?",
           "Are people less patient now than they were in the past?",
+          "Are there situations in which being impatient is useful?",
           "How can parents teach their children to be patient?",
         ],
       },
@@ -885,6 +867,7 @@ export const IELTS_CUE_CARDS: IeltsCueCard[] = [
         questions: [
           "What do people in your country do to keep fit?",
           "Why do some people stop doing physical activities as they get older?",
+          "Should sport be a compulsory subject at every school?",
           "Should employers do more to keep their staff healthy?",
         ],
       },
@@ -911,6 +894,7 @@ export const IELTS_CUE_CARDS: IeltsCueCard[] = [
         questions: [
           "What kinds of film are most popular with young people in your country?",
           "How is watching a film at the cinema different from watching it at home?",
+          "Why do some films stay popular for many decades?",
           "Do you think cinemas will still exist in thirty years' time?",
         ],
       },
@@ -937,6 +921,7 @@ export const IELTS_CUE_CARDS: IeltsCueCard[] = [
         questions: [
           "How have people's shopping habits changed in your country?",
           "Why do some people buy things that they do not need?",
+          "What are the disadvantages of buying clothes without trying them on first?",
           "Do you think shops in town centres will disappear one day?",
         ],
       },
@@ -963,6 +948,7 @@ export const IELTS_CUE_CARDS: IeltsCueCard[] = [
         questions: [
           "What does being successful mean to most people in your country?",
           "Which is more important for success, talent or hard work?",
+          "Can someone be successful without earning a lot of money?",
           "Do you think people's ideas about success will be different in the future?",
         ],
       },
@@ -989,6 +975,7 @@ export const IELTS_CUE_CARDS: IeltsCueCard[] = [
         questions: [
           "What facilities does a town need to be a good place to live?",
           "Which is more important in large cities, improving transport or improving housing?",
+          "Who benefits most when an old area of a city is rebuilt?",
           "How can cities prepare for larger populations in the future?",
         ],
       },
@@ -1015,6 +1002,7 @@ export const IELTS_CUE_CARDS: IeltsCueCard[] = [
         questions: [
           "How important is it for families in your country to eat together?",
           "How are young people's eating habits different from those of older people?",
+          "Why do many people choose fast food even though they know it is unhealthy?",
           "What could governments do to encourage people to eat more healthily?",
         ],
       },

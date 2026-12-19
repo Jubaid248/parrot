@@ -11,6 +11,8 @@ export interface IInterviewSession extends Document {
   track: string;
   /** Which numbered IELTS practice test this is; empty for other tracks and older sessions. */
   mockTest?: number | null;
+  /** A real IELTS test: random questions, always taken under test conditions. */
+  realTest?: boolean;
   status: "in_progress" | "completed";
   currentQuestionIndex: number;
   awaitingFollowUp: boolean;
@@ -30,6 +32,7 @@ const InterviewSessionSchema = new Schema<IInterviewSession>(
     questionDetails: { type: Schema.Types.Mixed, default: [] },
     track: { type: String, default: "mock-interview" },
     mockTest: { type: Number, default: null },
+    realTest: { type: Boolean, default: false },
     status: {
       type: String,
       enum: ["in_progress", "completed"],

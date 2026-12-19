@@ -68,7 +68,6 @@ function isCueCardTurn(detail: QuestionDetail | undefined, index: number): boole
 }
 
 const FOLLOW_UP_LABELS: Record<string, string> = {
-  "ielts-part3-probe": "Examiner follow-up",
   "small-talk": "Tota replies",
   "method-probe": "Follow-up",
   "debate-rebuttal": "Tota's rebuttal",
@@ -101,6 +100,8 @@ export default function InterviewPage() {
   // vs "serious" (real interview, fullscreen takeover, mandatory camera, automatic conversation recording)
   const initialModeParam = searchParams.get("mode") === "serious" ? "serious" : "practice";
   const [interviewMode, setInterviewMode] = useState<"practice" | "serious">(initialModeParam);
+  // Real IELTS tests always run under test conditions, and numbered practice tests never do
+  const [fixedMode, setFixedMode] = useState<"practice" | "serious" | undefined>();
   // Typed answers instead of recordings (practice mode, non-IELTS tracks)
   const [typedMode, setTypedMode] = useState(false);
 
@@ -325,8 +326,11 @@ export default function InterviewPage() {
           return;
         }
 
-        const isComm = data.session.track === "communication-builder";
-        const isIelts = data.session.track === "ielts-speaking";
+        const fixed = data.session.realTest ? "serious" : data.session.mockTest ? "practice" : undefined;
+        if (fixed) {
+          setFixedMode(fixed);
+          setInterviewMode(fixed);
+        }
 
         // If returning to a session already partially completed
         if (
@@ -746,6 +750,7 @@ export default function InterviewPage() {
         cameraActive={cameraActive}
         cameraError={cameraError}
         initialMode={interviewMode}
+        fixedMode={fixedMode}
       />
     );
   }
