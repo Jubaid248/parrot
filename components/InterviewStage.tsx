@@ -19,8 +19,6 @@ interface InterviewStageProps {
   question: string;
   /** Context shown above the stage scene (debate motion, negotiation brief). */
   before?: ReactNode;
-  /** Keeps the words off screen so the question has to be understood by ear (IELTS). */
-  hideText?: boolean;
   /** Shown under the question while it is the candidate's turn. */
   idleHint?: string;
   /** Extras shown under the speech bubble (cue card bullets, framework hints). */
@@ -139,7 +137,6 @@ export default function InterviewStage({
   lead,
   question,
   before,
-  hideText = false,
   idleHint = "Your turn. Answer when you're ready.",
   children,
 }: InterviewStageProps) {
@@ -221,21 +218,13 @@ export default function InterviewStage({
             </p>
 
             <div aria-hidden="true" className="relative">
-              {hideText ? (
-                <p className="flex min-h-[2.6em] items-center font-serif text-2xl font-normal leading-snug text-stone-muted sm:text-[2rem]">
-                  {isSpeaking ? "Listen to the examiner." : "Answer the examiner."}
-                </p>
-              ) : (
-                <>
                   {leadWords.length > 0 && (
                     <p className="mb-2 text-sm leading-relaxed text-stone-muted">{renderWords(leadWords, 0)}</p>
                   )}
                   <h2 className="min-h-[2.6em] font-serif text-2xl font-normal leading-snug text-ink sm:text-[2rem]">
                     {renderWords(questionWords, leadWords.length)}
                   </h2>
-                </>
-              )}
-              {!hideText && phase !== "all" && shown === 0 && (
+              {phase !== "all" && shown === 0 && (
                 <span className="tota-typing absolute left-0 top-1" aria-hidden="true">
                   <i />
                   <i />

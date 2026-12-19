@@ -7,6 +7,7 @@ import { useRouter, useParams, useSearchParams } from "next/navigation";
 import AudioRecorder from "@/components/AudioRecorder";
 import TypedAnswer from "@/components/TypedAnswer";
 import FrameworkIntroScreen from "@/components/FrameworkIntroScreen";
+import ExamStage from "@/components/ExamStage";
 import IeltsIntroScreen from "@/components/IeltsIntroScreen";
 import DebateIntroScreen from "@/components/DebateIntroScreen";
 import NegotiationIntroScreen from "@/components/NegotiationIntroScreen";
@@ -158,8 +159,6 @@ export default function InterviewPage() {
   const [cutOff, setCutOff] = useState(false);
   // IELTS Part 2 notes; they stay in the browser and are never sent
   const [cueNotes, setCueNotes] = useState("");
-  // IELTS real test: questions are heard, not read, unless the candidate asks for the text
-  const [showQuestionText, setShowQuestionText] = useState(false);
   const repeatCountRef = useRef(0);
   // Mock interview: Tota's short acknowledgement before the next question
   const [transitionLine, setTransitionLine] = useState("");
@@ -481,6 +480,8 @@ export default function InterviewPage() {
       setTypedMode(typed && chosenMode === "practice");
 
       if (chosenMode === "serious") {
+        // The exam is heard, so it needs the voice even if it was turned off in practice
+        if (isIeltsSpeaking) setAudioEnabled(true);
         // Enforce true fullscreen takeover in serious mode
         await proctor.requestFullscreen();
         // 5-second countdown at the beginning of the serious interview
@@ -497,7 +498,7 @@ export default function InterviewPage() {
         }
       }
     },
-    [proctor, isScriptedTrack, state.currentQuestionIndex, state.isFollowUp]
+    [proctor, isScriptedTrack, isIeltsSpeaking, setAudioEnabled, state.currentQuestionIndex, state.isFollowUp]
   );
 
   // Sends one answer. On failure the payload is kept so "Send again" can retry it
@@ -751,6 +752,7 @@ export default function InterviewPage() {
         cameraError={cameraError}
         initialMode={interviewMode}
         fixedMode={fixedMode}
+        ieltsParts={ieltsParts}
       />
     );
   }
@@ -761,8 +763,10 @@ export default function InterviewPage() {
       <InterviewCountdown
         trackName={state.track}
         onComplete={() => {
+          // The IELTS parts were already shown before the mic check
           if (
             isScriptedTrack &&
+            !isIeltsSpeaking &&
             state.currentQuestionIndex === 0 &&
             !state.isFollowUp
           ) {
@@ -841,6 +845,28 @@ export default function InterviewPage() {
         </div>
       );
     }
+  }
+
+  // The end of an IELTS real test: just the way to the score
+  if (isIeltsSpeaking && interviewMode === "serious" && (sessionStage === "report" || state.isComplete)) {
+    return (
+      <div className="mx-auto max-w-md px-4 py-20 text-center sm:py-28">
+        <h1 className="font-serif text-5xl leading-tight text-ink">End of the test</h1>
+        <button
+          type="button"
+          onClick={handleGenerateReport}
+          disabled={generatingReport}
+          className="mt-8 w-full rounded-2xl bg-moss px-6 py-4 text-base font-semibold text-cream transition-colors hover:bg-moss-deep disabled:opacity-60"
+        >
+          {generatingReport ? "Marking your test…" : reportError ? "Try again" : "See my band score"}
+        </button>
+        {reportError && (
+          <p role="alert" className="mt-3 text-sm text-beak-deep">
+            {reportError}
+          </p>
+        )}
+      </div>
+    );
   }
 
   // Stage 3: Interview Completed / Report Stage
@@ -1145,10 +1171,12 @@ export default function InterviewPage() {
     </div>
   ) : null;
 
+  const isExam = isIeltsSpeaking && isSerious;
+
   // Common Recorder Hub component (Preserves AudioRecorder mount to prevent unmount ghost audio)
   const RecorderHubContent = (
-    <div className="flex flex-col justify-center rounded-3xl border border-line bg-white p-4 sm:p-5 shadow-sm md:col-span-3">
-      {state.isProcessing && (
+    <div className={isExam ? "" : "flex flex-col justify-center rounded-3xl border border-line bg-white p-4 sm:p-5 shadow-sm md:col-span-3"}>
+      {state.isProcessing && !isExam && (
         <div className="flex flex-col items-center justify-center py-8 space-y-4">
           <div className="relative">
             <div className="w-16 h-16 rounded-full border-4 border-moss-light/20 border-t-moss-light animate-spin" />
@@ -1168,6 +1196,7 @@ export default function InterviewPage() {
       )}
 
       <div className={state.isProcessing ? "hidden" : "space-y-4"}>
+        {!isExam && (
         <div className="flex items-center justify-between px-1">
           <span className="text-[11px] font-mono uppercase tracking-wider text-stone-muted font-bold">
             {isSerious ? "Tota records automatically" : "Your answer"}
@@ -1178,6 +1207,7 @@ export default function InterviewPage() {
             </span>
           )}
         </div>
+        )}
 
         {answerError && (
           <div role="alert" className="rounded-2xl border border-beak/30 bg-beak-soft p-4 space-y-3">
@@ -1218,7 +1248,8 @@ export default function InterviewPage() {
           maxSeconds={limits && (isSerious || isCueCard) ? limits.maxSeconds : undefined}
           silenceMs={limits?.silenceMs}
           noSpeechSeconds={thinkTime ? 60 : limits?.noSpeechSeconds}
-          showLiveTranscript={!(isIeltsSpeaking && isSerious)}
+          exam={isExam}
+          showLiveTranscript={!isExam}
           onRecordingComplete={handleRecordingComplete}
           onStartRecording={stop}
           onRecordingStateChange={(recording) => {
@@ -1303,7 +1334,22 @@ export default function InterviewPage() {
   const progressPercent = Math.round(((state.currentQuestionIndex + (state.isFollowUp ? 0.5 : 0)) / Math.max(1, state.totalQuestions)) * 100);
 
   // The shared body: Tota and the question on center stage, then the answer dock (60%) beside your camera (40%)
-  const StudioBody = (
+  const StudioBody = isExam ? (
+    <ExamStage
+      isSpeaking={isSpeaking}
+      isListening={isCurrentlyRecording}
+      isProcessing={state.isProcessing}
+      // Without a voice there would be nothing to go on, so the question is written out
+      questionText={questionsByEar || isIeltsPart2 ? undefined : stageQuestion}
+      prep={isIeltsPart2 && prepSecondsLeft !== null ? { secondsLeft: prepSecondsLeft, onStart: () => setPrepSecondsLeft(0) } : null}
+      card={isIeltsPart2 ? { prompt: state.currentQuestion.split("\n")[0], bullets: ieltsPart2Bullets } : null}
+      notes={cueNotes}
+      onNotesChange={setCueNotes}
+      onRepeat={isIeltsPart2 ? undefined : () => repeatQuestion(true)}
+    >
+      {RecorderHubContent}
+    </ExamStage>
+  ) : (
     <div className="mx-auto w-full max-w-6xl space-y-5 px-4 py-5">
       <InterviewStage
         isSpeaking={isSpeaking}
@@ -1314,22 +1360,9 @@ export default function InterviewPage() {
         isListening={isCurrentlyRecording}
         isProcessing={state.isProcessing}
         label={QuestionLabel}
-        hideText={questionsByEar && !showQuestionText}
         idleHint={prepSecondsLeft !== null ? "Use this minute to prepare." : undefined}
         controls={
           <>
-            {questionsByEar && (
-              <button
-                type="button"
-                onClick={() => setShowQuestionText((v) => !v)}
-                aria-pressed={showQuestionText}
-                className="rounded-xl border border-line bg-cream px-3 py-1.5 text-xs font-semibold text-ink/80 transition-colors hover:bg-line"
-              >
-                {showQuestionText ? "Hide text" : "Show text"}
-              </button>
-            )}
-            {/* Once the card is handed over, the examiner doesn't read it out again */}
-            {!(isIeltsPart2 && isSerious) && (
               <QuestionAudioControl
                 audioEnabled={audioEnabled}
                 onToggleAudio={setAudioEnabled}
@@ -1337,7 +1370,6 @@ export default function InterviewPage() {
                 onSpeak={isIeltsSpeaking && !isIeltsPart2 ? () => repeatQuestion(true) : handleSpeakCurrent}
                 onStop={stop}
               />
-            )}
           </>
         }
       >
@@ -1372,10 +1404,12 @@ export default function InterviewPage() {
     return (
       <div className="mx-auto max-w-md px-4 py-16">
         <div className="space-y-4 rounded-3xl border border-line bg-white p-8 text-center shadow-sm">
-          <h1 className="font-serif text-3xl text-ink">Welcome back</h1>
-          <p className="text-sm leading-relaxed text-stone-muted">
-            Your answers so far are saved. {isIeltsSpeaking ? "The examiner" : "Tota"} will pick up with the next question.
-          </p>
+          <h1 className="font-serif text-3xl text-ink">{isExam ? "Test paused" : "Welcome back"}</h1>
+          {!isExam && (
+            <p className="text-sm leading-relaxed text-stone-muted">
+              Your answers so far are saved. {isIeltsSpeaking ? "The examiner" : "Tota"} will pick up with the next question.
+            </p>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -1387,7 +1421,7 @@ export default function InterviewPage() {
             Continue
           </button>
           <button type="button" onClick={leaveNow} className="text-sm text-stone-muted hover:text-ink">
-            Leave for now
+            Leave
           </button>
         </div>
       </div>
@@ -1478,6 +1512,7 @@ export default function InterviewPage() {
         totalViolations={proctor.totalViolations}
         onRequestFullscreen={proctor.requestFullscreen}
         onDismiss={proctor.dismissWarning}
+        exam={isExam}
       />
 
       <ProctoringBar

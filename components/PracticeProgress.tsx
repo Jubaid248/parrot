@@ -35,12 +35,12 @@ export default function PracticeProgress({ refreshKey }: { refreshKey?: string }
   // Full on wide screens, just minutes and streak on medium ones (phones have no room)
   return (
     <>
-      <span className="items-center gap-1 rounded-full bg-sage-soft px-2.5 py-1 text-xs font-semibold text-sage hidden sm:inline-flex lg:hidden" aria-label={label}>
+      <span className="items-center gap-1 rounded-full bg-sage-soft px-2.5 py-1 text-xs font-semibold text-sage hidden sm:inline-flex xl:hidden" aria-label={label}>
         {progress.todayMinutes} min
         <span aria-hidden="true">·</span>
         {progress.streak}d streak
       </span>
-    <div className="hidden lg:flex items-center gap-3 rounded-full border border-sage/20 bg-sage-soft px-3 py-1.5 text-xs" aria-label={label} role="group">
+    <div className="hidden xl:flex items-center gap-3 rounded-full border border-sage/20 bg-sage-soft px-3 py-1.5 text-xs" aria-label={label} role="group">
       <span className="font-semibold text-sage">
         {progress.todayMinutes} min <span className="font-normal text-stone-muted">today</span>
       </span>

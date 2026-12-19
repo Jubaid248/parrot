@@ -10,15 +10,9 @@ import type { RealTestAccess } from "@/lib/billing/credits";
 import type { IeltsAttempt } from "@/lib/store";
 
 const PARTS = [
-  ["Part 1", "6 questions about you", "4–5 min"],
-  ["Part 2", "Topic card and a short talk", "3–4 min"],
-  ["Part 3", "7 discussion questions", "4–5 min"],
-];
-
-const CONDITIONS = [
-  "New random questions every time",
-  "You hear each question, as in the exam",
-  "Full screen, and Tota keeps the time",
+  ["Part 1", "6 questions", "4–5 min"],
+  ["Part 2", "Topic card", "3–4 min"],
+  ["Part 3", "7 questions", "4–5 min"],
 ];
 
 /** How many past real tests show before "Show all". */
@@ -80,16 +74,16 @@ export default function RealTestPanel({
   const [label, note] = starting
     ? ["Starting…", ""]
     : signedIn === null
-    ? ["Start real test", ""]
+    ? ["Start test", ""]
     : signedIn === false
-    ? ["Sign in to start", "Your first real test is free."]
+    ? ["Sign in to start", "First test free"]
     : open
-    ? ["Continue real test", "You have one in progress."]
+    ? ["Continue test", ""]
     : access === "free"
-    ? ["Start real test", "Your first real test is free."]
+    ? ["Start test", "First test free"]
     : access === "buy"
-    ? ["Get more real tests", "You’ve taken your free one. A session pack gives you more."]
-    : ["Start real test", "Uses one of your sessions."];
+    ? ["Get more tests", "Free test used"]
+    : ["Start test", "Uses 1 session"];
 
   return (
     <section aria-labelledby="real-test" className="overflow-hidden rounded-3xl bg-moss-deep text-cream">
@@ -100,31 +94,15 @@ export default function RealTestPanel({
           </h2>
           <span className="text-sm text-cream/80">11–14 min</span>
         </div>
-        <p className="mt-1.5 text-[15px] leading-relaxed text-cream/85">Exam conditions, with an estimated band at the end.</p>
-
-        <div className="mt-6 grid gap-6 sm:grid-cols-2 lg:grid-cols-1">
-          <ol className="divide-y divide-cream/15 border-y border-cream/15">
-            {PARTS.map(([part, what, time]) => (
-              <li key={part} className="flex items-center gap-3 py-3 text-sm">
-                <span className="min-w-0 flex-1">
-                  <span className="block font-semibold">{part}</span>
-                  <span className="block text-cream/80">{what}</span>
-                </span>
-                <span className="shrink-0 text-cream/80">{time}</span>
-              </li>
-            ))}
-          </ol>
-          <ul className="space-y-2.5 text-sm text-cream/90">
-            {CONDITIONS.map((c) => (
-              <li key={c} className="flex gap-2.5">
-                <svg className="mt-0.5 h-4 w-4 shrink-0 text-tealbird-light" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={2.2} aria-hidden="true">
-                  <path d="M4 10.5l4 4 8-9" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                {c}
-              </li>
-            ))}
-          </ul>
-        </div>
+        <ol className="mt-5 divide-y divide-cream/15 border-y border-cream/15">
+          {PARTS.map(([part, what, time]) => (
+            <li key={part} className="flex items-baseline gap-3 py-3 text-sm">
+              <span className="shrink-0 font-semibold">{part}</span>
+              <span className="min-w-0 flex-1 text-cream/80">{what}</span>
+              <span className="shrink-0 text-cream/80">{time}</span>
+            </li>
+          ))}
+        </ol>
 
         <button
           type="button"
@@ -134,7 +112,7 @@ export default function RealTestPanel({
         >
           {label}
         </button>
-        <p className="mt-2.5 min-h-[1.25rem] text-center text-sm text-cream/80">{note}</p>
+        {note && <p className="mt-2.5 text-center text-sm text-cream/80">{note}</p>}
         {error && (
           <p role="alert" className="mt-2 rounded-xl bg-beak-soft px-4 py-3 text-sm text-ink">
             {error}
@@ -144,7 +122,7 @@ export default function RealTestPanel({
 
       {finished.length > 0 && (
         <div className="border-t border-cream/15 px-6 py-5 sm:px-7">
-          <h3 className="text-sm font-semibold">Your real test scores</h3>
+          <h3 className="text-sm font-semibold">Past scores</h3>
           <ul className="mt-2 divide-y divide-cream/15">
             {(showAll ? finished : finished.slice(0, RECENT)).map((a) => (
               <li key={a.sessionId} className="flex items-center gap-3 py-2.5 text-sm">

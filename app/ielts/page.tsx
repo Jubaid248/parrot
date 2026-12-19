@@ -14,17 +14,17 @@ const ARROW = (
   </svg>
 );
 
-/** Thin sound waves behind each card's title. */
+/** Thin sound waves in the empty space beside each card's icon, clear of the text. */
 const WAVES = (
   <svg
-    className="pointer-events-none absolute right-0 top-1/4 h-1/2 w-3/4 text-tealbird/25"
+    className="pointer-events-none absolute right-0 top-14 h-9 w-1/2 text-tealbird/30"
     viewBox="0 0 240 90"
     preserveAspectRatio="none"
     fill="none"
     stroke="currentColor"
     aria-hidden="true"
   >
-    {[0, 8, 16, 24, 32].map((y) => (
+    {[0, 14, 28].map((y) => (
       <path key={y} d={`M0 ${58 + y}C40 ${24 + y} 90 ${44 + y} 140 ${34 + y}S210 ${14 + y} 240 ${y}`} vectorEffect="non-scaling-stroke" />
     ))}
   </svg>
@@ -95,9 +95,6 @@ export default function IeltsPage() {
   return (
     <div className="mx-auto max-w-6xl px-4 pb-16 pt-12 sm:px-6 sm:pt-16">
       <h1 className="font-serif text-5xl font-normal leading-tight text-ink">IELTS Speaking</h1>
-      <p className="mt-2 max-w-2xl text-[15px] leading-relaxed text-stone-muted">
-        Practise by topic at your own pace, then take the real test when you feel ready. Tota is your examiner in both.
-      </p>
 
       {error && (
         <p role="alert" className="mt-4 rounded-xl border border-beak/30 bg-beak-soft px-4 py-3 text-sm text-ink">

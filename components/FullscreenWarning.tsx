@@ -10,6 +10,8 @@ interface FullscreenWarningProps {
   totalViolations: number;
   onRequestFullscreen: () => void;
   onDismiss: () => void;
+  /** IELTS real test wording, kept to what the candidate has to do. */
+  exam?: boolean;
 }
 
 export default function FullscreenWarning({
@@ -20,7 +22,23 @@ export default function FullscreenWarning({
   totalViolations,
   onRequestFullscreen,
   onDismiss,
+  exam = false,
 }: FullscreenWarningProps) {
+  if (exam && !isFullscreen) {
+    return (
+      <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-6 bg-cream p-4 text-center">
+        <h2 className="font-serif text-4xl text-ink">Test paused</h2>
+        <button
+          type="button"
+          onClick={onRequestFullscreen}
+          className="rounded-2xl bg-moss px-8 py-4 text-base font-semibold text-cream transition-colors hover:bg-moss-deep"
+        >
+          Return to full screen
+        </button>
+      </div>
+    );
+  }
+
   // If user is currently out of fullscreen, force an inescapable modal
   if (!isFullscreen) {
     return (

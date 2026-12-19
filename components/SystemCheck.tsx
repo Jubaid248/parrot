@@ -12,6 +12,8 @@ interface SystemCheckProps {
   initialMode?: "practice" | "serious";
   /** Set when the session can only run one way, so there is nothing to choose. */
   fixedMode?: "practice" | "serious";
+  /** The parts an IELTS session covers. */
+  ieltsParts?: number[];
 }
 
 const MODES = {
@@ -27,6 +29,12 @@ const MODES = {
   },
 } as const;
 
+const IELTS_PARTS = [
+  { part: 1, title: "Introduction and interview", time: "4–5 min" },
+  { part: 2, title: "Long turn", time: "3–4 min" },
+  { part: 3, title: "Discussion", time: "4–5 min" },
+];
+
 /** One small card: pick a mode, (for a real interview) turn on camera and mic, start. */
 export default function SystemCheck({
   onStartInterview,
@@ -36,6 +44,7 @@ export default function SystemCheck({
   cameraError,
   initialMode = "practice",
   fixedMode,
+  ieltsParts = [1, 2, 3],
 }: SystemCheckProps) {
   const [chosenMode, setMode] = useState<"practice" | "serious">(initialMode);
   const mode = fixedMode ?? chosenMode;
@@ -104,16 +113,72 @@ export default function SystemCheck({
   const canStart = !serious || devicesReady;
   const copy = MODES[mode];
 
+  // An IELTS real test: what is coming, the mic, and start
+  if (isIelts && fixedMode === "serious") {
+    return (
+      <div className="mx-auto max-w-lg px-4 py-10 sm:py-16">
+        <h1 className="font-serif text-5xl font-normal leading-tight text-ink">IELTS Speaking test</h1>
+        <dl className="mt-6 divide-y divide-line border-y border-line">
+          {IELTS_PARTS.filter((p) => ieltsParts.includes(p.part)).map((p) => (
+            <div key={p.part} className="flex items-baseline justify-between gap-4 py-3.5">
+              <dt className="text-ink">
+                <span className="font-semibold">Part {p.part}</span>
+                <span className="ml-3 text-stone-muted">{p.title}</span>
+              </dt>
+              <dd className="shrink-0 text-sm text-stone-muted">{p.time}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="mt-5 flex min-h-[44px] items-center justify-between gap-3">
+          <span className="font-semibold text-ink">Microphone</span>
+          {micActive ? (
+            <span className="flex items-center gap-3 text-moss">
+              <span className="flex h-5 items-end gap-0.5" aria-hidden="true">
+                {[0.5, 0.8, 1, 0.7].map((k, i) => (
+                  <span
+                    key={i}
+                    className="w-1 rounded-full bg-moss-light transition-[height] duration-75"
+                    style={{ height: `${Math.max(4, Math.round(20 * Math.min(1, micLevel * k * 1.4)))}px` }}
+                  />
+                ))}
+              </span>
+              <span className="font-semibold">Ready</span>
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={handleEnableMedia}
+              disabled={requesting}
+              className="rounded-xl border border-line bg-white px-4 py-2 text-sm font-semibold text-ink transition-colors hover:border-moss/50 disabled:opacity-60"
+            >
+              {requesting ? "Connecting…" : "Turn on"}
+            </button>
+          )}
+        </div>
+        {micError && (
+          <p role="alert" className="mt-2 rounded-xl border border-beak/30 bg-beak-soft px-4 py-3 text-sm text-ink">
+            {micError}
+          </p>
+        )}
+        <button
+          type="button"
+          onClick={() => onStartInterview("serious", false)}
+          disabled={!micActive}
+          className="mt-5 w-full rounded-2xl bg-moss py-4 text-base font-semibold text-cream transition-colors hover:bg-moss-deep disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          Start test
+        </button>
+        <p className="mt-3 text-center text-sm text-stone-muted">The test runs in full screen.</p>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-lg px-4 py-10 sm:py-16">
       <div className="rounded-[1.75rem] border border-line bg-white px-6 pb-6 pt-8 text-center shadow-[0_30px_60px_-30px_rgba(23,34,26,0.18)] sm:px-8">
         <h1 className="font-serif text-4xl font-normal leading-tight text-ink sm:text-[2.6rem]">Ready when you are</h1>
         <p className="mt-2 text-sm text-stone-muted">
-          {fixedMode === "serious"
-            ? "This is a real test: all three parts, run the way an examiner would."
-            : fixedMode
-            ? "Practice at your own pace. Tota asks, you answer when you’re ready."
-            : "Pick a mode and Tota will take it from there."}
+          {fixedMode ? "Tota asks, and you answer at your own pace." : "Pick a mode and Tota will take it from there."}
         </p>
 
         {/* Mode switch */}

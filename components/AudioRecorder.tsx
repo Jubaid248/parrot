@@ -32,6 +32,8 @@ interface AudioRecorderProps {
   noSpeechSeconds?: number;
   /** Shows what the mic is picking up while recording. */
   showLiveTranscript?: boolean;
+  /** IELTS real test: only the waveform, the time and a way to finish. */
+  exam?: boolean;
   /** Tota is talking: the waveform follows Tota's voice. */
   partnerSpeaking?: boolean;
 }
@@ -56,6 +58,7 @@ const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(functi
     silenceMs = DEFAULT_SILENCE_MS,
     noSpeechSeconds = 90,
     showLiveTranscript = true,
+    exam = false,
     partnerSpeaking = false,
   },
   ref
@@ -403,8 +406,12 @@ const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(functi
             }
           };
 
+          // Captions the browser won't allow would otherwise restart and fail in a tight loop
+          let captionsBlocked = false;
+          let restartDelayMs = 0;
+
           recognition.onend = () => {
-            if (isStoppingOrStoppedRef.current || isAbortingRef.current) return;
+            if (isStoppingOrStoppedRef.current || isAbortingRef.current || captionsBlocked) return;
             // The next run starts with no results, so keep what this one heard
             committedTranscriptRef.current = liveTranscriptRef.current;
             // Auto-restart recognition only if actively recording
@@ -412,17 +419,28 @@ const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(functi
               mediaRecorderRef.current &&
               mediaRecorderRef.current.state === "recording"
             ) {
-              try {
-                recognition.start();
-              } catch {
-                // Ignore
-              }
+              setTimeout(() => {
+                if (isStoppingOrStoppedRef.current || isAbortingRef.current || recognitionRef.current !== recognition) return;
+                try {
+                  recognition.start();
+                } catch {
+                  // Ignore
+                }
+              }, restartDelayMs);
             }
           };
 
           recognition.onerror = (e: any) => {
-            if (e.error !== "no-speech") {
-              console.warn("Speech recognition notice:", e.error);
+            if (e.error === "no-speech") return;
+            console.warn("Speech recognition notice:", e.error);
+            if (["not-allowed", "service-not-allowed", "audio-capture", "language-not-supported"].includes(e.error)) {
+              captionsBlocked = true;
+              // Half an answer in captions would be sent instead of the whole recording
+              committedTranscriptRef.current = "";
+              liveTranscriptRef.current = "";
+              setLiveTranscript("");
+            } else {
+              restartDelayMs = 1000;
             }
           };
 
@@ -642,7 +660,23 @@ const AudioRecorder = forwardRef<AudioRecorderHandle, AudioRecorderProps>(functi
       )}
 
       {/* SERIOUS MODE: Fully Automatic Hands-Free Recording with Infallible 3s Silence Auto-Submit */}
-      {isSerious ? (
+      {isSerious && exam ? (
+        <div className="flex w-full flex-col items-center gap-4">
+          <VoiceWave source={waveSource} getLevel={micLevel} />
+          {isRecording && (
+            <div className="flex items-center gap-4">
+              <span className="text-lg font-semibold tabular-nums text-ink">{formatTime(elapsed)}</span>
+              <button
+                type="button"
+                onClick={() => stopRecordingRef.current()}
+                className="rounded-xl bg-moss px-5 py-2.5 text-sm font-semibold text-cream transition-colors hover:bg-moss-deep"
+              >
+                Finish answer
+              </button>
+            </div>
+          )}
+        </div>
+      ) : isSerious ? (
         <div className="w-full flex flex-col items-center gap-4">
           {/* Status Header */}
           <div className="flex items-center justify-between w-full px-2">

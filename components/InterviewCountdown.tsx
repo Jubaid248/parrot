@@ -65,6 +65,17 @@ export default function InterviewCountdown({
     };
   }, [onComplete]);
 
+  if (trackName === "ielts-speaking") {
+    return (
+      <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-cream text-ink select-none">
+        <p className="text-xl text-stone-muted">The test starts in</p>
+        <p className="font-serif text-9xl leading-none tabular-nums" aria-live="polite">
+          {Math.max(1, count)}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-white/90 backdrop-blur-2xl text-ink select-none animate-in fade-in duration-300">
       {/* Background ambient radial aura */}

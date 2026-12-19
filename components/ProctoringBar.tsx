@@ -55,8 +55,28 @@ export default function ProctoringBar({
     return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
   };
 
+  const isExam = trackName === "ielts-speaking";
+
   return (
     <>
+      {isExam ? (
+        <header className="z-40 grid w-full select-none grid-cols-[1fr_auto_1fr] items-center gap-3 border-b border-line bg-cream px-4 py-3 text-sm text-ink sm:px-6">
+          <span className="whitespace-nowrap font-semibold">
+            IELTS<span className="hidden sm:inline"> Speaking</span>
+          </span>
+          <span className="whitespace-nowrap">
+            <span className="font-semibold">{stepLabel}</span>
+            <span className="ml-3 tabular-nums text-stone-muted">{formatTimer(elapsedSeconds)}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowExitConfirm(true)}
+            className="justify-self-end rounded-xl border border-line bg-white px-4 py-2 font-semibold transition-colors hover:border-beak/50 hover:text-beak-deep"
+          >
+            Exit
+          </button>
+        </header>
+      ) : (
       <header className="w-full bg-cream/60 border-b border-line px-4 sm:px-6 py-2.5 backdrop-blur-xl flex items-center justify-between gap-4 z-40 select-none">
         {/* Left: Parrot AI & Track Info */}
         <div className="flex items-center gap-3">
@@ -191,6 +211,7 @@ export default function ProctoringBar({
           </button>
         </div>
       </header>
+      )}
 
       {/* Confirmation Modal to Exit */}
       {showExitConfirm && (
@@ -198,11 +219,13 @@ export default function ProctoringBar({
           <div className="max-w-md w-full bg-cream border border-beak/40 rounded-3xl p-6 space-y-4 shadow-2xl">
             <div className="flex items-center gap-3 text-beak-deep">
               <h4 className="text-base font-bold text-ink">
-                Leave this interview?
+                {isExam ? "Leave the test?" : "Leave this interview?"}
               </h4>
             </div>
             <p className="text-xs text-ink/80 leading-relaxed">
-              If you leave now, Tota won&apos;t be able to give feedback on the questions you haven&apos;t answered yet.
+              {isExam
+                ? "You can continue it later."
+                : "If you leave now, Tota won't be able to give feedback on the questions you haven't answered yet."}
             </p>
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
@@ -218,7 +241,7 @@ export default function ProctoringBar({
                 }}
                 className="px-4 py-2 rounded-xl bg-beak hover:bg-beak text-xs font-bold text-white transition-colors"
               >
-                Leave interview
+                {isExam ? "Leave" : "Leave interview"}
               </button>
             </div>
           </div>
